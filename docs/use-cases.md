@@ -79,7 +79,7 @@ instead of blowing the window on a 20-turn task. The core approval gate and the
 CI exit-code contract are also built in. Cold start is a hygiene bonus, not the
 reason: the LLM round-trip dominates. Full comparison: design §14.
 
-## 2a. Init a project from instructions (shipped chat; scenario / `jas spec` proposed)
+## 2a. Init a project from instructions (shipped chat; `jas spec` proposed)
 
 **Who:** someone starting a greenfield app or a new package. **Job:** get a
 working skeleton and conventions in place without a separate scaffolding CLI.
@@ -98,9 +98,6 @@ jas    # pair: "scaffold a Go module with cmd/, internal/, Makefile, AGENTS.md"
 - `jas spec spec.md` grill-me interview → approved spec, then
   `jas run --spec spec.md --phase scaffold` (or `/spec` / `/spec scaffold` in
   chat) — see [spec-driven flow](design/2026-11-02-spec-driven-flow.md).
-- v2 **scenarios** (design §8): a checked-in `.jas/scenario.yaml` as the
-  reusable *agent* template (system prompt, toolset, sandbox, hooks) for that
-  kind of project — not a file-tree cookie-cutter.
 
 **Done when (shipped):** the repo has the skeleton you asked for, an event log
 of how it got there, and `AGENTS.md` (or equivalent) so the next chat session
@@ -341,7 +338,7 @@ instead of installed.
 overwrites an existing skill without asking, and nothing web-derived is
 advertised before you approve it.
 
-## 8. Per-project operating rules (v2 scenarios)
+## 8. Per-project operating rules (scenarios — shipped)
 
 **Who:** a repo owner. **Job:** version the agent's behavior with the code.
 
@@ -349,25 +346,29 @@ A repo can carry its own agent policy — checked in, reviewable:
 
 ```yaml
 # .jas/scenario.yaml
-system: |
-  You work on an ML repo. Experiments live in experiments/;
-  never touch data/; log every run to results.jsonl.
-sandbox:
-  deny: ["data/**:write", ".env*", "secrets/**"]
-hooks:
-  pre_apply: [{script: .jas/hooks/lint.sh}]
+types: [web, server]
+stacks: [typescript, postgres]
+check: npm test                     # jas runs this at the end of a `jas run`
+edit_check:                         # fast per-file check after a write or edit
+  - {glob: "**/*.ts", run: "npx tsc --noEmit {file}"}
+protect:                            # write and edit refuse these paths
+  - prisma/migrations/**
+generated:                          # files a tool writes (lockfiles)
+  - {path: package-lock.json, regenerate: npm install --package-lock-only}
+tools:                              # named commands, run through the project tool
+  build: {run: npm run build, description: build the app}
 ```
 
-First time jas sees a scenario with hooks or MCP servers it asks for trust
-— the same gate v1 uses for `AGENTS.md`, extended to scenarios. It is a
-startup gate, **not a security boundary** (pi's model; design §11). The trust
-hash covers the scenario and the hook scripts it names, not whatever those
-scripts call. Hooks execute with your permissions; review `.jas/hooks/` like
-you review CI config. Anyone cloning the repo gets the same agent
-behavior.
+The first time jas sees a project with a scenario it asks for trust — the
+same gate `AGENTS.md` uses. It is a startup gate, **not a security
+boundary**: scenario commands run with your permissions, so review
+`.jas/scenario.yaml` like you review CI config. Anyone cloning the repo
+gets the same agent behavior. Full key reference:
+[manual → Scenarios](manual.md#scenarios); `jas bootstrap` drafts the
+file from the repo (use case 2b).
 
-**Done when:** a first-time contributor gets the trust prompt, and the
-secrets fixture (design §11) passes under this scenario's deny floor.
+**Done when:** a first-time contributor gets the trust prompt, and a
+`jas run` that leaves the check failing exits 6 after its fix round.
 
 ## Anti-use-cases (what jas deliberately isn't)
 

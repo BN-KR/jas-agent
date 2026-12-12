@@ -27,8 +27,14 @@ standard library tooling — `go build` should just work.
   Linux, macOS and Windows; a change is only done when it passes on all three.
 - **Docs follow features.** Every user-visible change (CLI flag, chat command,
   config key, exit code) updates `docs/manual.md` and, when the overview
-  changes, `README.md`. Tests (`TestManual_*`, `TestManualSkill_*`) fail when
-  the manual drifts from the binary, so run them.
+  changes, `README.md`. The manual is embedded (`//go:embed`) and re-installed
+  at every start, so its built-in skill copy ships with the binary: run
+  `make manual` to refresh `cmd/jas/manual/jas/SKILL.md` in the same commit.
+  A change to the `jas run` invocation surface (a flag or its meaning, an exit
+  code, the event-log location) also updates
+  `cmd/jas/manual/jas-run/SKILL.md` — the contract other agents load. Tests
+  (`TestManual_*`, `TestManualSkill_*`, `TestJasRunSkill_*`) fail when any of
+  these drifts from the binary, so run them.
 - **Write the failing test first** for bug fixes and features, then the code
   that makes it pass.
 - **Commit messages** follow `type: description` (`feat:`, `fix:`, `docs:`,
@@ -61,7 +67,7 @@ standard library tooling — `go build` should just work.
 | `settings/` | layered config, profiles |
 | `scenario/` | `.jas/scenario.yaml`: parse, validate, the `project` tool |
 | `tui/` | the inline chat (Bubble Tea) |
-| `docs/` | manual, design docs, this project's documentation |
+| `docs/` | documentation: `manual.md` (full reference), `design.md` + `design/` (architecture and feature designs), `event-log.md` (JSONL contract), `use-cases.md`, `providers.md`, `research/` (background notes) |
 
 ## Questions
 

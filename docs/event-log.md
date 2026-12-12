@@ -395,6 +395,10 @@ and notes the dream suggests promoting to the profile.
 **`dream_undone`** — `jas dream undo` restored memory from before an apply.
 `dream_id`.
 
+### Bootstrap
+
+**`bootstrap_result`** — jas bootstrap's result, the last line of its own session log (`session_started` carries `bootstrap: {root}`; such sessions are not listed or resumable). `types`, `stacks`, `fields` (scenario fields written), `path`, `wrote_draft_file`, `dry_run`, `llm_used` (a `submit_draft` was accepted), `fallback_reason` (empty, `no_llm`, `dry_run`, `no_model`, `budget`, `timeout`, `turn_cap`, `no_answer`, `invalid_answer`, `provider_error`), `model_added` (count of values marked `# model:`), `agents_md` (`none`, `written`, `declined`, `not_written_headless`, `refused_symlink`). A run interrupted during the study (exit 130) logs none; one interrupted at the `AGENTS.md` prompt, after the scenario file is written, logs it with `agents_md` `declined`.
+
 ## Ordering and durability
 
 Within one user message, the order is:

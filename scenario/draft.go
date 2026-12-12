@@ -55,6 +55,53 @@ type Draft struct {
 	Generated     []sourced[Generated]
 	Tools         []sourced[namedTool] // sorted by name
 	Warnings      []string
+	RefinedBy     string   // model that refined the draft; "" for stage 1 alone
+	Removed       []string // "<field>: <value>" for stage-1 values the model dropped
+}
+
+// Redacted is a copy of d with redact applied to its free text: evidence,
+// tool descriptions and removed values. Commands, globs and paths are kept
+// as they are: they were checked against the repo and must run as written.
+func (d Draft) Redacted(redact func(string) string) Draft {
+	out := d
+	out.Types, out.Stacks = redactPicks(d.Types, redact), redactPicks(d.Stacks, redact)
+	out.Check.Evidence = redactAll(d.Check.Evidence, redact)
+	out.EditCheck = redactSourced(d.EditCheck, redact)
+	out.Protect = redactSourced(d.Protect, redact)
+	out.Generated = redactSourced(d.Generated, redact)
+	out.Tools = redactSourced(d.Tools, redact)
+	for i := range out.Tools {
+		out.Tools[i].Value.Tool.Description = redact(out.Tools[i].Value.Tool.Description)
+	}
+	out.Removed = redactAll(d.Removed, redact)
+	return out
+}
+
+func redactAll(xs []string, redact func(string) string) []string {
+	if xs == nil {
+		return nil
+	}
+	out := make([]string, len(xs))
+	for i, x := range xs {
+		out[i] = redact(x)
+	}
+	return out
+}
+
+func redactPicks(ps []Pick, redact func(string) string) []Pick {
+	out := slices.Clone(ps)
+	for i := range out {
+		out[i].Evidence = redactAll(out[i].Evidence, redact)
+	}
+	return out
+}
+
+func redactSourced[T any](xs []sourced[T], redact func(string) string) []sourced[T] {
+	out := slices.Clone(xs)
+	for i := range out {
+		out[i].Evidence = redactAll(out[i].Evidence, redact)
+	}
+	return out
 }
 
 // BuildDraft merges the embedded defaults for the picked stacks and types,
@@ -95,12 +142,12 @@ func buildDraft(defs defaults, f Facts, types, stacks []Pick) Draft {
 		ev := evidence(o, f)
 		for _, ec := range o.frag.EditCheck {
 			if !slices.ContainsFunc(d.EditCheck, func(s sourced[EditCheck]) bool { return s.Value.Glob == ec.Glob }) {
-				d.EditCheck = append(d.EditCheck, sourced[EditCheck]{ec, ev})
+				d.EditCheck = append(d.EditCheck, sourced[EditCheck]{Value: ec, Evidence: ev})
 			}
 		}
 		for _, p := range o.frag.Protect {
 			if !slices.ContainsFunc(d.Protect, func(s sourced[string]) bool { return s.Value == p }) {
-				d.Protect = append(d.Protect, sourced[string]{p, ev})
+				d.Protect = append(d.Protect, sourced[string]{Value: p, Evidence: ev})
 			}
 		}
 		for _, name := range sortedToolNames(o.frag.Tools) {
@@ -110,7 +157,7 @@ func buildDraft(defs defaults, f Facts, types, stacks []Pick) Draft {
 				continue
 			}
 			toolOwner[name] = o.owner.Name
-			d.Tools = append(d.Tools, sourced[namedTool]{namedTool{name, o.frag.Tools[name]}, ev})
+			d.Tools = append(d.Tools, sourced[namedTool]{Value: namedTool{name, o.frag.Tools[name]}, Evidence: ev})
 		}
 	}
 	slices.SortStableFunc(d.Tools, func(a, b sourced[namedTool]) int {
@@ -146,13 +193,13 @@ func evidence(o owned, f Facts) []string {
 // offers its own entry point, which wins.
 func mergeCheck(frags []owned, f Facts) sourced[string] {
 	if f.Has("make:check") {
-		return sourced[string]{"make check", []string{f.Source("make:check")}}
+		return sourced[string]{Value: "make check", Evidence: []string{f.Source("make:check")}}
 	}
 	if f.Has("make:test") {
 		if f.Has("make:lint") {
-			return sourced[string]{"make lint && make test", []string{f.Source("make:lint"), f.Source("make:test")}}
+			return sourced[string]{Value: "make lint && make test", Evidence: []string{f.Source("make:lint"), f.Source("make:test")}}
 		}
-		return sourced[string]{"make test", []string{f.Source("make:test")}}
+		return sourced[string]{Value: "make test", Evidence: []string{f.Source("make:test")}}
 	}
 	var withCheck []owned
 	for _, o := range frags {
@@ -168,7 +215,7 @@ func mergeCheck(frags []owned, f Facts) sourced[string] {
 			ev = appendUnique(ev, evidence(o, f)...)
 		}
 	}
-	return sourced[string]{strings.Join(cmds, " && "), ev}
+	return sourced[string]{Value: strings.Join(cmds, " && "), Evidence: ev}
 }
 
 func sortedToolNames(m map[string]Tool) []string {

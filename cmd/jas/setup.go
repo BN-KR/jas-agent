@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -53,6 +54,12 @@ type env struct {
 // and the project trust decision. It sets reportRedactor once the key is
 // known and prints warnings to stderr.
 func prepare(ctx context.Context, flags map[string]string, trust bool) (*env, error) {
+	return prepareTrust(ctx, flags, trust, false)
+}
+
+// prepareTrust is prepare; headless decides trust as with no terminal (no
+// prompt; --trust-project still loads), for output that must never prompt.
+func prepareTrust(ctx context.Context, flags map[string]string, trust, headless bool) (*env, error) {
 	home, err := settingsHome()
 	if err != nil {
 		return nil, err
@@ -77,6 +84,9 @@ func prepare(ctx context.Context, flags map[string]string, trust bool) (*env, er
 	projectSkills, pw := skills.Discover(skills.ProjectSources(root), core.ExecPolicy{Root: root, Deny: denyPatterns(home)}.Denied)
 	early = append(early, pw...)
 	in := newSetupInput(ctx, home, root, files, early)
+	if headless {
+		in.interactive = false
+	}
 	pt, err := decideProjectTrust(root, home, projectSkills, in.interactive, trust, in.ask)
 	if err != nil {
 		return nil, err
@@ -113,17 +123,46 @@ func prepare(ctx context.Context, flags map[string]string, trust bool) (*env, er
 // keyless skips the API key requirement, for commands that call no model: a
 // missing or unreadable key leaves e.key empty and the provider unusable.
 func prepareNoProject(ctx context.Context, flags map[string]string, root string, keyless bool) (*env, error) {
-	home, err := settingsHome()
+	in, err := noProjectInput(ctx, root)
 	if err != nil {
 		return nil, err
+	}
+	in.keyless = keyless
+	return resolveEnv(flags, in)
+}
+
+// prepareNoModel is a keyless prepareNoProject that also accepts no model or
+// base_url at all (left ""), for a command whose model call is optional.
+func prepareNoModel(ctx context.Context, flags map[string]string, root string) (*env, error) {
+	in, err := noProjectInput(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	in.keyless, in.modelOptional = true, true
+	return resolveEnv(flags, in)
+}
+
+// probeNoModel is prepareNoModel without printing its warnings, for a check
+// whose env is thrown away.
+func probeNoModel(ctx context.Context, flags map[string]string, root string) (*env, error) {
+	in, err := noProjectInput(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	in.keyless, in.modelOptional, in.quiet = true, true, true
+	return resolveEnv(flags, in)
+}
+
+func noProjectInput(ctx context.Context, root string) (setupInput, error) {
+	home, err := settingsHome()
+	if err != nil {
+		return setupInput{}, err
 	}
 	files, err := settings.LoadLayers(home, root)
 	if err != nil {
-		return nil, err
+		return setupInput{}, err
 	}
-	in := newSetupInput(ctx, home, root, files, nil)
-	in.keyless = keyless
-	return resolveEnv(flags, in)
+	return newSetupInput(ctx, home, root, files, nil), nil
 }
 
 // setupInput is what resolveEnv starts from: the jas home, the session root,
@@ -139,6 +178,10 @@ type setupInput struct {
 	ask         func(prompt string) string
 	// keyless: no model call follows, so a missing key is not an error.
 	keyless bool
+	// modelOptional: a missing model or base_url is not an error either.
+	modelOptional bool
+	// quiet: gathered warnings are dropped, not printed.
+	quiet bool
 	// afterProfile, when set, runs once the profile is loaded, before the
 	// settings are built; its warnings print with the others.
 	afterProfile func(policy core.ExecPolicy, prof profileState) []string
@@ -175,6 +218,9 @@ func resolveEnv(flags map[string]string, in setupInput) (*env, error) {
 	}
 
 	cfg, err := settings.Resolve(flags, os.Getenv, layers).Build()
+	if in.modelOptional && (errors.Is(err, settings.ErrNoModel) || errors.Is(err, settings.ErrNoBaseURL)) {
+		err = nil
+	}
 	if err != nil {
 		return nil, usageErr("%v", err)
 	}
@@ -200,8 +246,10 @@ func resolveEnv(flags map[string]string, in setupInput) (*env, error) {
 		profile: prof.name, profileSrc: profileSrc, prof: prof, mem: memoryState{mode: memory.ModeOff},
 	}
 	e.provider = newProvider(home, cfg.BaseURL, key, providers.CacheMode(cfg.PromptCache), red.Redact, e.warn)
-	for _, w := range append(early, cfg.Warnings...) {
-		e.warn(w)
+	if !in.quiet {
+		for _, w := range append(early, cfg.Warnings...) {
+			e.warn(w)
+		}
 	}
 	return e, nil
 }

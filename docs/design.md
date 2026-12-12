@@ -410,8 +410,11 @@ resume (`jas --continue`, `/resume`); `web_fetch` / `web_search` (§12.1;
 - [ ] **RPC mode**: the §3 event types plus a command set, as JSONL. Two
       transports: stdio (`jas serve`, for a parent process such as an IDE or
       the Telegram bot) and a Unix socket
-- [ ] **Scenarios** (§8), with the project trust gate (§3) extended to
-      scenario files and hook scripts (§11)
+- [x] **Scenarios** (§8) — `.jas/scenario.yaml` (`check`, `edit_check`,
+      `protect`, `generated`, `tools`) enforced in every session (#286,
+      released 1.5.0); `jas bootstrap` drafts one from a repo scan and a
+      read-only model study. The project trust gate covers the scenario
+      file; hook scripts are not part of the shipped format.
 - [ ] **Blind secret access** (§9 layer 3)
 - [ ] **Evals**: fixed-task eval harness with fixtures — with/without scenario
       lift reports (pi's vitest-evals idea, simplified)
@@ -571,7 +574,7 @@ fallback there. jas does the same with plain subcommands and chat `/settings`.
 <project>/.jas/
 ├── config.json                # shared team prefs (commit) — Claude-style project settings
 ├── config.local.json          # personal prefs (gitignore) — overrides project
-├── scenario.yaml              # planned: runtime policy only (§8) — NOT prefs
+├── scenario.yaml              # runtime policy only (§8) — NOT prefs (shipped)
 ├── hooks/                     # planned: project hook scripts
 └── sessions/                  # live session records, <id>.json (git-excluded)
 
@@ -646,14 +649,13 @@ and the approval ladder (each level gates exactly its row in §3.1; no TTY →
 exit 5). Shell stays YOLO + `--approve`; containers are the isolation answer
 (#1).
 
-**Planned — project trust extended to scenarios:** the gate (§3) also covers a
-project `.jas/scenario.yaml` that declares hooks or MCP servers. The cache key
-in `~/.jas/trust.json` becomes project path **plus a hash of the context files,
-the scenario file and the hook scripts it names**, so a `git pull` that changes
-any of them asks again. The hash does **not** cover what a hook calls in turn
-(`make`, other scripts, binaries on `PATH`). This is a startup gate only, not a
-security boundary (pi's model). It exists because scenarios carry executable
-hooks.
+**Shipped — project trust extended to scenarios:** the gate (§3) also covers a
+project `.jas/scenario.yaml`: the cache key in `~/.jas/trust.json` is project
+path **plus a hash of the context files and the scenario file**, so a `git
+pull` that changes either asks again. This is a startup gate only, not a
+security boundary (pi's model). The shipped scenario format is data —
+commands jas runs, paths the file tools must not touch — not hooks, which
+keeps it inside the same trust question as `AGENTS.md`.
 
 **Untrusted content raises the default gate (shipped for `web_tools`).**
 Fetched pages can carry prompt injection; under a `never` default, that

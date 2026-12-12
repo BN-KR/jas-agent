@@ -6,9 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 ### Added
 - `jas bootstrap` runs a short read-only model study that refines the drafted scenario. Each model-added command must cite the repo line that documents it. New flags `--no-llm`, `--max-tokens` and `--timeout`; `--dry-run` skips the model.
 - The study may draft `AGENTS.md` (new, or additions appended under a dated heading), written only after an interactive yes.
-- `bootstrap_result` events and `--json` fields (`llm_used`, `fallback_reason`, `session_id`, `tokens`, `removed`, `notes`, `agents_md`); every run keeps its own session log, not listed or resumable.
+- `bootstrap_result` events and `--json` fields (`llm_used`, `fallback_reason`, `session_id`, `tokens`, `removed`, `notes`, `agents_md`); every run keeps its own session log, not listed or resumable (except `--dry-run`, which writes none).
 ### Changed
 - `jas bootstrap` (and `jas bootstrap --json`) now runs a model study when a model is configured. Pass `--no-llm`, or `--dry-run`, to keep the scan-only behavior.
+- `jas bootstrap --dry-run` writes no session log (it used to write one).
+- `jas run`'s wrap-up request keeps `tool_choice` unset, so it reuses the prompt cache; when the reply calls tools anyway, it is discarded and the wrap-up is sent once more with `tool_choice: none` (`wrap_up` event with `forced: true`).
 
 ## [1.5.0] — 2026-12-11
 Renumbers the 2.0.0 release: Go could not install 2.0.0, because a v2

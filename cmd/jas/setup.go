@@ -34,6 +34,7 @@ type env struct {
 	root, home      string
 	red             *core.Redactor
 	policy          core.ExecPolicy
+	staleDenies     []string // stale .jas/worktrees dirs, computed at session start
 	pc              projectContext
 	skillList       []skillMeta
 	stdin           *bufio.Reader // shared by the trust prompt and jas run's approver
@@ -81,12 +82,17 @@ func prepareTrust(ctx context.Context, flags map[string]string, trust, headless 
 	if err := syncManualSkills(); err != nil {
 		early = append(early, "manual skills: "+err.Error())
 	}
-	projectSkills, pw := skills.Discover(skills.ProjectSources(root), core.ExecPolicy{Root: root, Deny: denyPatterns(home)}.Denied)
+	// Project skills join the trust decision with the session denies: a
+	// stale worktree's project skill must not be discovered, but the stale
+	// set never joins the hashed bundle (sessionDenyPatterns' contract).
+	stale := staleWorktreeDenies(ctx, root)
+	projectSkills, pw := skills.Discover(skills.ProjectSources(root), core.ExecPolicy{Root: root, Deny: sessionDenyPatterns(home, stale)}.Denied)
 	early = append(early, pw...)
 	in := newSetupInput(ctx, home, root, files, early)
 	if headless {
 		in.interactive = false
 	}
+	in.staleDenies = stale
 	pt, err := decideProjectTrust(root, home, projectSkills, in.interactive, trust, in.ask)
 	if err != nil {
 		return nil, err
@@ -185,6 +191,7 @@ type setupInput struct {
 	// afterProfile, when set, runs once the profile is loaded, before the
 	// settings are built; its warnings print with the others.
 	afterProfile func(policy core.ExecPolicy, prof profileState) []string
+	staleDenies  []string // stale .jas/worktrees denies for the session policy
 }
 
 func newSetupInput(ctx context.Context, home, root string, files settings.Layers, early []string) setupInput {
@@ -212,7 +219,7 @@ func resolveEnv(flags map[string]string, in setupInput) (*env, error) {
 	files = files.WithProfileChain(prof.name, prof.layer, prof.parentFiles())
 	layers, lw := files.ForProject(in.trusted)
 	early = append(early, lw...)
-	policy := profilePolicy(core.ExecPolicy{Root: in.root, Deny: denyPatterns(home)}, home, prof)
+	policy := profilePolicy(core.ExecPolicy{Root: in.root, Deny: sessionDenyPatterns(home, in.staleDenies)}, home, prof)
 	if in.afterProfile != nil {
 		early = append(early, in.afterProfile(policy, prof)...)
 	}

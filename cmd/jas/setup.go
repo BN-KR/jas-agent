@@ -256,7 +256,9 @@ func resolveEnv(flags map[string]string, in setupInput) (*env, error) {
 		if !in.keyless {
 			return nil, err
 		}
-		e.provider = failingProvider{err} // a command that calls no model still runs
+		// An api this jas does not know (a newer jas wrote the config): a
+		// command that calls no model still runs.
+		e.provider = failingProvider{err}
 	}
 	if !in.quiet {
 		for _, w := range append(early, cfg.Warnings...) {

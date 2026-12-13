@@ -11,9 +11,9 @@ import (
 var userOnlyKeys = []string{"base_url", "search_base_url"}
 
 // UserOnly reports whether key can be set only in the global config, by
-// flag or by env: base_url, search_base_url and providers.<name>.base_url.
+// flag or by env: base_url, search_base_url and every providers.<name> key.
 func UserOnly(key string) bool {
-	if _, ok := providerKey(key); ok {
+	if _, _, ok := providerKey(key); ok {
 		return true
 	}
 	return slices.Contains(userOnlyKeys, key)
@@ -62,14 +62,22 @@ func withoutUserOnly(f File, src Source) (File, []string) {
 		}
 		delete(out.Values, k)
 	}
-	for name := range out.Providers {
-		dropped = append(dropped, providersPrefix+name+baseURLSuffix)
+	for name, p := range out.Providers {
+		dropped = append(dropped, providerEntryKeys(name, p)...)
 	}
 	out.Providers = nil
 	slices.Sort(dropped)
 	warnings := make([]string, len(dropped))
 	for i, k := range dropped {
 		warnings[i] = fmt.Sprintf("ignoring %s in %s: endpoints come only from ~/.jas/config.json, flags or env (jas config set %s <url>)", k, src, k)
+	}
+	// A newer preset chosen here would become addressable and could receive
+	// JAS_API_KEY, so a repository may not pick the vendor a key goes to.
+	if v := out.Values["provider"]; v != "" {
+		if p, ok := presets[v]; ok && !p.Legacy {
+			delete(out.Values, "provider")
+			warnings = append(warnings, fmt.Sprintf("ignoring provider %s in %s: only ~/.jas/config.json, flags or env choose a vendor preset (jas config set provider %s)", v, src, v))
+		}
 	}
 	return out, warnings
 }

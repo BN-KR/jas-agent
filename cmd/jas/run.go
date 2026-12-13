@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/jasonli0226/jas-agent/core"
-	"github.com/jasonli0226/jas-agent/providers"
 	"github.com/jasonli0226/jas-agent/settings"
 )
 
@@ -55,10 +54,8 @@ func runCmd(ctx context.Context, args []string) error {
 	if err := e.invalidScenario(); err != nil { // before the log opens: an invalid file is a usage error
 		return err
 	}
-	if p, ok := e.provider.(*providers.OpenAI); ok { // before the log opens: a refused model is a usage error
-		if err := e.checkModel(ctx, p); err != nil {
-			return err
-		}
+	if err := e.checkModel(ctx, e.provider); err != nil { // before the log opens: a refused model is a usage error
+		return err
 	}
 	if ra.timeout > 0 {
 		var cancel context.CancelFunc
@@ -245,15 +242,12 @@ func settingsHome() (string, error) {
 	return h, nil
 }
 
-// loadAuthForRun loads auth.json only when key resolution may need it:
-// never when JAS_API_KEY is set. For a provider that may run keyless, an
-// unreadable auth.json is a warning rather than a failure.
+// loadAuthForRun loads auth.json, even with JAS_API_KEY set: a stored key
+// outranks it. An unreadable file is a warning rather than a failure when
+// the provider may run keyless or JAS_API_KEY can still serve the run.
 func loadAuthForRun(path, provider string) (map[string]settings.AuthEntry, error) {
-	if os.Getenv(settings.EnvAPIKey) != "" {
-		return nil, nil
-	}
 	auth, err := settings.LoadAuth(path)
-	if err != nil && !settings.KeyRequired(provider) {
+	if err != nil && (!settings.KeyRequired(provider) || os.Getenv(settings.EnvAPIKey) != "") {
 		fmt.Fprintf(os.Stderr, "jas: warning: ignoring stored keys: %v\n", err)
 		return nil, nil
 	}

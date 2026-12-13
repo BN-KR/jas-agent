@@ -3,15 +3,10 @@ package settings
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 )
-
-// Presets maps a provider to its base URL.
-var Presets = map[string]string{
-	ProviderOpenRouter: "https://openrouter.ai/api/v1",
-	ProviderOllama:     "http://localhost:11434/v1",
-}
 
 // Build's errors for a run with no model or no endpoint; the Run it returns
 // with them is otherwise complete.
@@ -23,6 +18,7 @@ var (
 // Run is the typed view of Effective that `jas run` consumes.
 type Run struct {
 	Provider          string // never empty: "custom" when unset
+	API               string // the provider's wire protocol
 	Model, BaseURL    string
 	Approve           string
 	MaxTurns          int
@@ -52,8 +48,14 @@ type Run struct {
 func (e Effective) providersFile() File {
 	f := File{Providers: map[string]ProviderEntry{}}
 	for k, v := range e {
-		if name, ok := providerKey(k); ok {
-			f.Providers[name] = ProviderEntry{BaseURL: v.Raw} // an empty URL still counts as configured: ResolveModel fails loudly
+		if name, field, ok := providerKey(k); ok {
+			p := f.Providers[name]
+			if field == "api" {
+				p.API = v.Raw
+			} else {
+				p.BaseURL = v.Raw // an empty URL still counts as configured: ResolveModel fails loudly
+			}
+			f.Providers[name] = p
 		}
 	}
 	return f
@@ -78,12 +80,19 @@ func (e Effective) Build() (Run, error) {
 	r.BaseURL = e["base_url"].Raw
 	var rerr error
 	pf := e.providersFile()
+	if !pf.knownProvider(r.Provider) {
+		return r, fmt.Errorf("unknown provider %q: use a preset (%s) or add it with `jas config set providers.%s.base_url <url>`", r.Provider, strings.Join(PresetNames(), ", "), r.Provider)
+	}
 	if w := pf.VendorShadowWarning(r.Model, r.Provider); w != "" {
 		r.Warnings = append(r.Warnings, w)
 	}
 	r.Provider, r.BaseURL, r.Model, rerr = pf.ResolveModel(r.Model, r.Provider, r.BaseURL)
 	if rerr != nil {
 		return r, rerr
+	}
+	r.API = pf.ProviderAPI(r.Provider)
+	if p, ok := presets[r.Provider]; ok && !p.Legacy && e["base_url"].Raw != "" && r.BaseURL == e["base_url"].Raw && r.BaseURL != p.BaseURL {
+		r.Warnings = append(r.Warnings, fmt.Sprintf("base_url %s overrides the %s preset (%s), so its key goes there; unset base_url to use the preset", r.BaseURL, r.Provider, p.BaseURL))
 	}
 	r.MaxTurns, _ = strconv.Atoi(e["max_turns"].Raw)
 	r.MaxToolOutput, _ = strconv.Atoi(e["max_tool_output"].Raw)

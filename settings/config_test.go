@@ -67,7 +67,7 @@ func TestConfig_ValidatesAllKeys(t *testing.T) {
 		{"cache_write_weight", "1", true}, {"cache_write_weight", "2", true},
 		{"keep_tool_results", "-1", false}, {"keep_tool_results", "0", true},
 		{"max_tool_output", "0", false}, {"max_tool_output", "100", true},
-		{"provider", "bogus", false}, {"provider", "openrouter", true},
+		{"provider", "a/b", false}, {"provider", "my-vllm", true}, {"provider", "openrouter", true},
 		{"base_url", "not a url", false}, {"base_url", "http://localhost:1/v1", true},
 		{"redact_skip_paths", "a/b,c", true},
 	}
@@ -89,7 +89,7 @@ func TestBuild(t *testing.T) {
 	env := envOf(map[string]string{"JAS_MODEL": "m", "JAS_PROVIDER": "ollama", "JAS_REDACT_SKIP_PATHS": "a, b/c"})
 	r, err := Resolve(nil, env, Layers{}).Build()
 	assert.NoErr(t, err)
-	assert.Eq(t, r.BaseURL, Presets["ollama"])
+	assert.Eq(t, r.BaseURL, presets["ollama"].BaseURL)
 	assert.Eq(t, len(r.RedactSkipPaths), 2)
 
 	_, err = Resolve(nil, envOf(map[string]string{"JAS_MODEL": "m"}), Layers{}).Build()
@@ -247,7 +247,7 @@ func TestBuild_QualifiedModel(t *testing.T) {
 	r, err = Resolve(nil, envOf(map[string]string{"JAS_MODEL": "openrouter/z-ai/glm-5.3"}), Layers{}).Build()
 	assert.NoErr(t, err)
 	assert.Eq(t, r.Provider, "openrouter")
-	assert.Eq(t, r.BaseURL, Presets["openrouter"])
+	assert.Eq(t, r.BaseURL, presets["openrouter"].BaseURL)
 	assert.Eq(t, r.Model, "z-ai/glm-5.3")
 
 	// An unknown first segment stays a bare model id on the default provider.

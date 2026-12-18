@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/jasonli0226/jas-agent/core"
+	"github.com/jasonli0226/jas-agent/sandbox"
 )
 
 // version is set with -ldflags "-X main.version=..." (release builds and
@@ -53,6 +54,7 @@ const usage = `usage:
   jas sessions [--prune]
   jas memory [--path]
   jas bootstrap [--json] [--dry-run]
+  jas sandbox check [--json]
   jas dream [--since D] [--sessions N] [--max-tokens N] [--timeout D] [--json] [--profile NAME]
   jas --version
 
@@ -61,6 +63,7 @@ full reference: docs/manual.md in the jas repo
 example: jas config set model z-ai/glm-5.3`
 
 func main() {
+	sandbox.MaybeRunHelper()
 	ctx, stop := signalContext()
 	// After the first signal, restore default handling so a second Ctrl-C
 	// kills the process even if shutdown is stuck.
@@ -107,6 +110,8 @@ func dispatch(ctx context.Context, args []string) int {
 		return report(dreamCmd(ctx, args[1:]))
 	case "bootstrap":
 		return report(bootstrapCmd(ctx, args[1:]))
+	case "sandbox":
+		return sandboxCmd(ctx, args[1:], os.Stdout)
 	default:
 		fmt.Fprintf(os.Stderr, "jas: unknown command %q\n%s\n", args[0], usage)
 		return core.ExitUsage

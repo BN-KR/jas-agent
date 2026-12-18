@@ -48,6 +48,14 @@ jas run --json --trust-project --wrap-up --timeout 30m "fix the flaky test in to
   default, `shell`, `mutating`). In a headless run a prompt cannot be
   answered, so prefer `never` and rely on the deny floor, or expect
   exit 5.
+- `--sandbox <level>` (`off` default, `auto`, `required`, `strict`)
+  confines the model's shell commands on Linux (bwrap or Landlock) and
+  macOS (Seatbelt). `auto` runs unconfined with a notice when no backend
+  fits; `required` and `strict` exit 2 before the session opens. The
+  network and the macOS login Keychain stay reachable, and Landlock does
+  not hide project files, so use
+  `strict` when project secrets matter. `jas sandbox check` shows what the
+  machine gives.
 - Budgets: `--max-turns N`, `--max-tokens N`, `--timeout D` (e.g.
   `30m`). Hitting a budget stops the run with exit 7 (or 4 at the turn
   cap).
@@ -72,7 +80,7 @@ The exit code is the contract:
 |---|---|
 | 0 | the model gave a final answer |
 | 1 | provider failure after retries, unreadable config/auth/trust file, or internal error |
-| 2 | usage error: bad flags, invalid setting, invalid `.jas/scenario.yaml`, missing model or key, a model id the endpoint refused in the last 7 days (reason in `~/.jas/provider-rejects.json`) or that OpenRouter does not list; no session is opened |
+| 2 | usage error: bad flags, invalid setting, invalid `.jas/scenario.yaml`, missing model or key, a model id the endpoint refused in the last 7 days (reason in `~/.jas/provider-rejects.json`) or that OpenRouter does not list, a `sandbox` level this machine cannot meet or an invalid `sandbox_writable` (stderr ends `; run jas sandbox check`); no session is opened |
 | 3 | context full |
 | 4 | turn cap (`max_turns`) hit, or stopped as stuck: the same failing call with the same error 5 times, or 6 denied calls in a row (`reason` starts `stuck:`) |
 | 5 | approval needed but no terminal to ask |
@@ -87,6 +95,9 @@ The exit code is the contract:
 - The full event log is at `~/.jas/sessions/<id>/events.jsonl` (`JAS_HOME`
   moves `~/.jas`); with `--json` the same lines are on stdout. Tool
   errors the model saw are events too; they never set the exit code.
+- `session_started.sandbox` records the shell sandbox the run had:
+  `level`, `backend` (`none` when off or none fits), `hides`, `writable`
+  and a `note` on why a stronger backend was not used.
 - Run from the project root: file tools are confined to the project,
   and project context is what the task usually needs.
 

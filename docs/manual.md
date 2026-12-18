@@ -29,6 +29,7 @@ Contents: [Commands](#commands) · [Chat](#chat) · [Settings](#settings) ·
 | `jas skill install\|remove\|list` | install the bundled `jas-run` skill where other agents find it |
 | `jas sessions [--prune]` | other jas sessions working in this repo |
 | `jas memory [--path]` | memory dirs, index size and note counts; `--path` prints the project memory dir |
+| `jas sandbox check [--json]` | the shell sandbox a session here would get, and the fix for a missing backend ([`jas sandbox check`](#jas-sandbox-check)) |
 | `jas dream [flags]` | consolidate the profile's memory into a reviewed proposal ([Dreams](#dreams)) |
 | `jas bootstrap [--json] [--dry-run] [--no-llm] [--trust-project] [--max-tokens N] [--timeout D]` | draft `.jas/scenario.yaml` from a scan of the repo ([`jas bootstrap`](#jas-bootstrap)) |
 | `jas dream list\|diff\|apply\|discard\|undo` | review, apply, drop or revert a dream ([Dreams](#dreams)) |
@@ -45,6 +46,7 @@ Each overrides its setting's env var and stored config for one run.
 | `--model M` | `model` (plain or `provider/model`) |
 | `--base-url U` | `base_url` |
 | `--approve L` | `approve`: `never` \| `shell` \| `mutating` |
+| `--sandbox L` | `sandbox`: `off` \| `auto` \| `required` \| `strict` |
 | `--max-turns N` | `max_turns` |
 | `--max-output-tokens N` | `max_output_tokens` |
 
@@ -202,6 +204,36 @@ would, counting the project as trusted only when you already trusted it.
 | flag | does |
 |---|---|
 | `--path` | print only the project memory dir (even with memory off) |
+
+### `jas sandbox check`
+
+Reports the shell sandbox a session started here would get. It opens no
+session, reads no key and contacts no provider: it reads the same settings a
+session would (`sandbox`, `sandbox_writable`, the profile; project config
+only when you already trusted the project), builds the same spec, and probes
+this machine's backends.
+
+The report lists the configured `level`; the `backend` `auto` would pick
+here, even when the level is `off` (`none` when nothing fits); what it
+`hides` (`home`, `project`, `ipc`); the build-cache folder (safe to delete);
+the `limits` each available backend cannot enforce here; and each backend
+that is missing or falls short of `strict`, with the reason and, when one
+applies, the fix for your distro (`sudo apt install bubblewrap`, Ubuntu's
+user-namespace restriction, a kernel without Landlock). `project walk:
+partial` means bwrap's walk of the project for deny-pattern files hit its
+cap, so files past it may stay readable. jas never installs anything: run
+the fix yourself.
+
+| flag | does |
+|---|---|
+| `--json` | print the report as one JSON object: `level`, `backend`, `hides`, `cache_dir`, `missing` (each `backend`, `reason`, `fix`), `strict_ok`, `limits`, `partial` |
+
+Exit 0 when `strict` would pass here, 1 when it would not (also when the
+check itself fails, with no report on stdout), 2 for a usage error or an
+invalid `sandbox` or `sandbox_writable` (a writable path that overlaps a deny
+folder included). Like any session it creates the default profile on a fresh
+`JAS_HOME`; pick another with `JAS_PROFILE` (there is no `--profile` flag
+here).
 
 ### `jas bootstrap`
 
@@ -644,6 +676,8 @@ or `--local` shows the file as written.
 | `model` | — | model id, plain or `provider/model` |
 | `base_url` | provider preset | endpoint of the default provider |
 | `approve` | `never` | `never` \| `shell` \| `mutating` |
+| `sandbox` | `off` | opt-in OS sandbox for the model's shell commands: `off` \| `auto` \| `required` \| `strict` |
+| `sandbox_writable` | — | extra writable paths for sandboxed shell commands, separated by the OS path-list separator (`:` on Unix); each absolute or starting with `~/` |
 | `max_turns` | 50 | model requests per user message before exit 4 |
 | `max_tool_output` | 32768 | bytes of tool output kept per call. Shell output is normalized first: ANSI escapes are stripped, `\r`-overwritten progress lines collapse to their final state, and runs of identical lines collapse to one line plus `[repeated N more times]`; output with none of these patterns is unchanged |
 | `elide_at` | 0.6 | fraction of the effective window (see `context_max_tokens`) at which old tool results are elided |
@@ -821,8 +855,8 @@ The approval event for a review carries `stage: "result"`
 `jas run` just labels the result and goes on.
 
 This is a speed bump, not a sandbox: the label asks the model to treat the
-page as data, and your `y` decides what it reads. See #316 for sandboxing; a
-classifier for unattended runs is future work.
+page as data, and your `y` decides what it reads. The [shell sandbox](#shell-sandbox) does not change
+this; a classifier for unattended runs is future work.
 
 ### Always grants
 
@@ -842,9 +876,153 @@ a parent profile's shared skills, a scenario project tool with
 profile's own skill folders gets a skill grant. Prompts for calls with no
 grant show `[y/N]`; `always` typed there allows the call once.
 
-**The `shell` tool is not sandboxed.** See
-[Shell safety](../README.md#shell-safety-this-is-yolo) for bubblewrap and
-Docker recipes.
+### Shell sandbox
+
+By default **the `shell` tool is not sandboxed**: path confinement and the
+deny floor apply to the file tools, and a command can reach anything your
+user can. The `sandbox` setting (or `--sandbox`) opts in to an OS sandbox
+around the commands the model runs. It changes nothing for the file tools and
+leaves the approval ladder and redaction as they are.
+
+| level | does |
+|---|---|
+| `off` | default: no sandbox |
+| `auto` | use the best backend this machine has; when none fits, print a notice (`sandbox: no backend available (…); commands run unsandboxed`) and run unconfined |
+| `required` | use any backend; when none fits, exit 2 before the session opens |
+| `strict` | like `required`, but only a backend that hides both home and project secrets **and** contains IPC (below); exit 2 otherwise |
+
+A level is never met silently with less than it names. An unmet `required`
+or `strict`, or an invalid `sandbox_writable`, is exit 2 for `jas run` and
+for the chat at start; in the chat `/new` and `/resume` refuse the new
+session. The error ends `; run jas sandbox check`
+([`jas sandbox check`](#jas-sandbox-check)). The chat prints one line naming the
+backend, e.g. `sandbox: bwrap (home + project secrets hidden)`;
+`session_started.sandbox` records `level`, `backend`, `hides`, `writable`
+and `note` ([Event log](#event-log)).
+
+**What a sandboxed command gets.**
+
+- Files are read-only everywhere except the project root, a private
+  per-session temp folder, a per-project build-cache folder, the paths in
+  `sandbox_writable`, and a few `/dev` files. The network is not restricted.
+- The deny floor's folders (`~/.ssh`, `~/.aws`, the jas home) cannot be read
+  or written. The rest of `$HOME` stays readable. Project files matching deny
+  patterns (`.env*`, `secrets/**`, `**/*.pem`, `.jas/sessions/**`, …) are
+  hidden on bwrap and Seatbelt, not on Landlock.
+- `TMPDIR`, `TMP` and `TEMP` point at the private temp folder
+  (`<UserCacheDir>/jas/sandbox-tmp/…`), removed when the session ends
+  normally. A killed jas can leave its folder there; it is safe to delete.
+  The shared `/tmp` is never writable: other programs' sockets (tmux, X11,
+  ssh-agent) live there.
+- `GOCACHE`, `GOMODCACHE`, `npm_config_cache`, `YARN_CACHE_FOLDER`,
+  `PIP_CACHE_DIR` and `XDG_CACHE_HOME` point at folders under
+  `<UserCacheDir>/jas/sandbox-cache/<project id>/`, so builds do not write
+  your home caches. A value you already export is kept only when it is an
+  absolute path inside a folder commands can write (the project, the
+  private temp or cache folder, a `sandbox_writable` grant); one that is
+  unset, empty, relative or elsewhere (such as `GOCACHE=~/.cache/go-build`
+  in your dotfiles, inside the read-only home) is replaced. The folder is
+  safe to delete.
+- Only commands the model runs are confined. `!` and `!!` in the chat, a
+  scenario's `check` and the scenario edit check run unsandboxed.
+
+**IPC.** Services outside the sandbox can act for a command: the session
+D-Bus bus, ssh-agent, tmux, X11, a container engine. A backend counts as
+containing IPC when it blocks the ones it can (listed per backend below);
+`strict` needs that. It does not mean every socket on the machine.
+
+**`sandbox_writable`** adds writable paths (absolute or `~/…`; symlinks are
+resolved first). A path is refused, as an invalid setting, when it is or
+contains `/tmp`, the shared `$TMPDIR`, `/run`, `/var/run` or
+`/run/user/<uid>`, or when it overlaps a deny folder. For the same reason a
+project root that is or contains one of those folders (`/`, `/var`) is
+refused under any level but `off`. A path strictly inside one of those (a
+project under `/tmp`) is allowed.
+
+| | bwrap (Linux) | Landlock (Linux) | Seatbelt (macOS) |
+|---|---|---|---|
+| needs | `bwrap` installed, user namespaces allowed | a kernel with Landlock | `/usr/bin/sandbox-exec` |
+| hides deny-floor folders | yes | yes | yes |
+| hides project deny-pattern files | yes | **no** | yes |
+| `strict` | yes, when the kernel has Landlock ABI 6 (for the helper that scopes abstract sockets and signals) | never: it hides home only | yes |
+
+jas tries bwrap, then Landlock (Linux), or Seatbelt (macOS).
+
+**bwrap** runs the command in fresh mount and PID namespaces under a
+read-only root, without a controlling terminal. `/dev` and `/proc` are fresh
+namespace mounts a command can write; they reach no host file. Hidden: `/tmp`
+(an empty tmpfs, so `/tmp/.X11-unix` too), `/run/user/<uid>` (the session
+bus, agents), and the container-engine sockets `/run/docker.sock`,
+`/var/run/docker.sock` and `/run/podman/podman.sock` (masked). Not hidden:
+the D-Bus system bus `/run/dbus/system_bus_socket` (polkit gates what a
+command can do through it), and other pathname sockets under your home
+(Docker Desktop's, a gpg-agent) or elsewhere in `/run`. Without Landlock
+ABI 6, abstract sockets (X11) stay reachable and bwrap does not count as
+containing IPC. Project deny patterns are matched before every command.
+Patterns without a leading `**` (`.env*`, `secrets/**`, `.jas/sessions/**`)
+are always resolved. Patterns that start with `**` (`**/.env`, `**/*.pem`)
+rely on a walk capped at 50,000 entries and one second, which skips `.git`;
+when the cap stops it, `jas sandbox check` reports `project walk: partial`
+and matching files past it may stay readable; the session also notes it
+once, in the output of the first command after the cap trips. Under `strict`
+too, a capped walk does not fail the session: the note and `partial` are the
+only signs. Split a very large repo, or add literal deny paths, which are
+always hidden. Because hidden paths are
+mounts, a folder that holds one cannot be renamed (`EBUSY`), and a rename or
+link across such a folder inside the project fails with `EXDEV`.
+
+**Landlock** (Linux) re-runs jas as a helper that applies a ruleset and then
+runs the command. It hides the deny-floor folders but **not** project files:
+`.env` and `.jas/sessions` stay readable, which is why `strict` never uses it.
+When a deny folder overlaps the project root (the jas home, `~/.ssh` or
+`~/.aws` inside the root, or a root of `$HOME`) it reports itself unavailable,
+because a grant of a tree cannot exclude a folder in it; `auto` then uses the
+next backend or runs unsandboxed with its notice, so such a project needs
+bwrap (or Seatbelt) to be sandboxed. Blocking connects to pathname UNIX sockets (the D-Bus session bus,
+ssh-agent) needs ABI 9; below it they stay reachable, and `jas sandbox check`
+lists that under `limits`, with the other protections an older ABI lacks.
+Device ioctls on devices a command opens by path are denied from ABI 5, so
+GPU, KVM and FUSE tools may fail. `/dev/pts` is not granted, so a command
+can neither read nor write another terminal; its own output goes through
+pipes. The command keeps jas's controlling terminal (`/dev/tty` stays
+writable), so ABI 5 is what stops a tty ioctl such as `TIOCSTI`.
+A folder above a hidden one (`/`, `/dev`, `$HOME`) cannot be listed (`ls /dev`
+and globs like `/dev/sd*` find nothing), though its entries still open by
+name. `/dev/shm` is read-only, so `shm_open` and Python `multiprocessing`
+locks fail.
+
+**Seatbelt** (macOS) runs each command under `sandbox-exec` with a generated
+profile. It hides the same files as bwrap. It denies AppleEvents, launchd
+launch requests, and UNIX socket connects outside the project root and the
+private temp folder (name resolution and syslog excepted), so sockets the
+project creates still work. The command runs without a controlling terminal,
+other terminals (`/dev/ttys*`) cannot be read or written and tty ioctls are
+denied, so it cannot type into jas's prompt. It cannot inspect or signal
+processes outside its own sandbox, so jas's environment (API keys included)
+stays out of `ps`, and `kill` reaches only the command's own processes.
+Copies of `launchctl`, `osascript` and `open` are
+not blocked by the exec denies. A folder that holds hidden paths cannot be
+removed, renamed or have its mode changed from inside the sandbox. This
+backend is exercised only by macOS CI.
+
+**Windows** has no native backend: `auto` prints the notice and runs
+unconfined, `required` and `strict` exit 2. With nothing to enforce it, no
+sandbox spec is built: no private temp folder is made, and the project root
+and `sandbox_writable` are not checked. Run jas inside WSL2 to use bwrap
+or Landlock.
+
+A command the sandbox stops usually shows `Permission denied`,
+`Operation not permitted` or `Read-only file system`; the result then ends
+with a note naming the writable paths. Ordinary permission problems print
+the same text, so the note says the error may not come from the sandbox. A
+command that needs another writable path (a cache or build output outside
+the project) needs it in `sandbox_writable`.
+
+Not covered: the network, anything the project root or a writable path
+holds, `$HOME` outside the deny floor, and what the model writes into the
+project that you later run unsandboxed. On macOS, the login Keychain and
+other mach services stay reachable: `security find-generic-password` works
+from a sandboxed command, and tools such as `gh` keep their tokens there.
 
 ## Tools
 
@@ -1392,7 +1570,7 @@ discarded or undone window is not re-dreamed; use `--since` to revisit it.
 |---|---|
 | 0 | the model gave a final answer |
 | 1 | provider failure after retries, unreadable config/auth/trust file, or internal error |
-| 2 | usage error: bad flags, invalid setting, missing model or key, a profile chain that does not resolve (missing parent, loop, more than 3), an invalid `.jas/scenario.yaml` (`jas run`; the chat shows a notice and runs without it), a model id the endpoint refused in the last 7 days or that OpenRouter does not list (`jas run`, before the session opens; [Provider refusals](#provider-refusals)) |
+| 2 | usage error: bad flags, invalid setting, missing model or key, a profile chain that does not resolve (missing parent, loop, more than 3), an invalid `.jas/scenario.yaml` (`jas run`; the chat shows a notice and runs without it), a model id the endpoint refused in the last 7 days or that OpenRouter does not list (`jas run`, before the session opens; [Provider refusals](#provider-refusals)), a `sandbox` level this machine cannot meet or an invalid `sandbox_writable` (`jas run` and the chat before the session opens, `/new` and `/resume` refuse the new session; stderr ends `; run jas sandbox check`) |
 | 3 | context full (`jas dream` still writes its partial proposal) |
 | 4 | turn cap (`max_turns`) hit (`jas dream` still writes its partial proposal), or stopped as stuck by the [loop stop](#loop-stop) (`reason` starts `stuck:`) |
 | 5 | approval needed but no terminal to ask |
@@ -1403,6 +1581,9 @@ discarded or undone window is not re-dreamed; use `--since` to revisit it.
 | 130 | interrupted (Ctrl+C / SIGTERM / SIGHUP) |
 
 Tool errors are results the model sees; they never set the exit code.
+
+`jas sandbox check` has its own meaning for 0 and 1: `strict` would pass
+here, or would not ([`jas sandbox check`](#jas-sandbox-check)).
 
 ### Provider refusals
 
@@ -1442,7 +1623,7 @@ one bumps `v`.
 
 | type | payload |
 |---|---|
-| `session_started` | profile, model, provider, base_url, api, approve, root, context files (the profile `AGENTS.md` first when present; memory indexes included), skills, context window; optional title, memory, dream (`id`, `window_sessions`: the session `jas dream` runs), scenario (`path`, `hash`, `types`, `stacks`: a trusted `.jas/scenario.yaml`), `profile_hash`, `profile_chain` |
+| `session_started` | profile, model, provider, base_url, api, approve, root, context files (the profile `AGENTS.md` first when present; memory indexes included), skills, context window; optional title, memory, dream (`id`, `window_sessions`: the session `jas dream` runs), scenario (`path`, `hash`, `types`, `stacks`: a trusted `.jas/scenario.yaml`), `profile_hash`, `profile_chain`; sandbox (`jas run` and the chat: `level`, `backend` (`none` when off or no backend fits), `hides` (`home`, `project`, `ipc`), `writable` (every path a command can write; empty without a backend), `note` (why a stronger backend was not used)) |
 | `session_resumed` | as `session_started`, on each reopen (with `profile_hash`, `profile_chain`) |
 | `user_message` | content; `steer: true` for steering text |
 | `turn_started` | — |

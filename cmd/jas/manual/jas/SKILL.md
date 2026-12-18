@@ -25,6 +25,7 @@ flags, keys, defaults, exit codes and event fields, read
 | `jas auth add <provider>` | store a key in `~/.jas/auth.json` (0600); any preset or `providers.<name>` name |
 | `jas skill install\|remove\|list` | install the bundled `jas-run` skill (how another agent invokes `jas run`) into other agents' skill dirs |
 | `jas memory [--path]` | memory report: mode, profile and project memory dirs, index size, note counts |
+| `jas sandbox check [--json]` | the shell sandbox a session here would get: backend, what it hides, the fix for a missing backend; exit 0 when `strict` would pass, 1 when not |
 | `jas bootstrap [--json] [--dry-run] [--no-llm] [--trust-project] [--max-tokens N] [--timeout D]` | draft `.jas/scenario.yaml` from a read-only scan of the repo, refined by a short read-only model study when a model is configured (`--no-llm` and `--dry-run` skip it; `--json` does not, so CI passes `--no-llm`; `--dry-run` writes nothing, not even a session log); the study may draft `AGENTS.md`, written only after a `y`; an existing scenario is never touched (the draft goes to `.jas/scenario.draft.yaml` with a diff); nothing applies until the project is trusted |
 | `jas dream [list\|diff\|apply\|discard\|undo]` | propose a cleanup of the profile's memory from recent sessions; the live store changes only on `apply` (`undo` reverts) |
 
@@ -152,9 +153,14 @@ replacing the parent's; see `jas profile show --resolved`).
   Create the directory with `jas profile new <name>` or `/profile new <name>`
   (chat) first, or let the gated `write` mkdir its way. Install a personal
   skill in `skills/`; a project-only skill goes in `.agents/skills/`.
-- The `shell` tool is not sandboxed: confinement and the deny floor do not
-  filter it. Secrets are redacted from tool output and logs. Review untrusted
-  work with `--approve=shell`, or run jas under bubblewrap/Docker.
+- The `shell` tool is not sandboxed by default: confinement and the deny floor
+  do not filter it. Set `sandbox` (`off|auto|required|strict`, `--sandbox`) to
+  confine the model's shell commands with bwrap or Landlock (Linux) or Seatbelt
+  (macOS); `jas sandbox check` shows what this machine gives. Landlock does
+  not hide project files, bwrap leaves the D-Bus system bus reachable,
+  Seatbelt leaves the macOS login Keychain reachable, the network stays open, and `!` commands are never sandboxed. Secrets are
+  redacted from tool output and logs. Review untrusted work with
+  `--approve=shell`, or run jas under bubblewrap/Docker.
 
 ## Exit codes
 

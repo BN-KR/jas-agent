@@ -85,11 +85,21 @@ func (Write) plan(ctx context.Context, p core.ExecPolicy, args json.RawMessage) 
 			return fail("write %s: not a regular file", a.Path)
 		}
 		mode = info.Mode().Perm()
-		// The old file is read only for the diff: one over the cap, or one
-		// that fails to read (ctx ending is caught below), just means no diff.
+		seen := p.Stamps.Seen(full)
 		ch = nil
-		if info.Size() <= core.MaxDiffSource {
-			if old, err := readFileCtx(ctx, full); err == nil {
+		if seen || info.Size() <= core.MaxDiffSource {
+			old, err := readFileCtx(ctx, full)
+			switch {
+			case err != nil && seen:
+				if ok, cerr := cancelled(ctx, "write"); ok {
+					return writePlan{}, nil, cerr
+				}
+				return fail("write %s: %v", a.Path, err)
+			case p.Stamps.Stale(full, old):
+				return fail("%s", staleMsg(a.Path))
+			// Without a stamp the old file is read only for the diff: a read
+			// failure (ctx ending is caught below) just means no diff.
+			case err == nil && info.Size() <= core.MaxDiffSource:
 				ch = diffChange(&core.Change{Path: a.Path, Old: string(old), New: *a.Content, HideRemoved: true})
 			}
 		}
@@ -119,7 +129,33 @@ func (w Write) Call(ctx context.Context, p core.ExecPolicy, args json.RawMessage
 		}
 		return errResult("write %s: %v", pl.path, err)
 	}
+	p.Stamps.Record(pl.full, []byte(pl.content))
 	return core.Result{Output: fmt.Sprintf("wrote %s (%d bytes)", pl.path, len(pl.content)), Change: pl.change}, nil
+}
+
+// Refuse implements core.Refuser: a stale overwrite is refused before the
+// approval gate, so no one is asked to approve a write that cannot run.
+// plan checks again, since the file can change while the prompt is open.
+func (Write) Refuse(p core.ExecPolicy, args json.RawMessage) string {
+	var a struct {
+		Path string `json:"path"`
+	}
+	if json.Unmarshal(args, &a) != nil {
+		return ""
+	}
+	full, err := p.Resolve(a.Path)
+	if err != nil || !p.Stamps.Seen(full) {
+		return ""
+	}
+	data, err := os.ReadFile(full)
+	if err != nil || !p.Stamps.Stale(full, data) {
+		return ""
+	}
+	return staleMsg(a.Path)
+}
+
+func staleMsg(path string) string {
+	return "write " + path + ": file changed on disk since this session last read, wrote or edited it; read it again and redo the change on the current content"
 }
 
 // Preview reports what Call would change, without writing.

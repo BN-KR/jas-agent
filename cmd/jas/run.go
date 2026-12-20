@@ -130,6 +130,7 @@ func runCmd(ctx context.Context, args []string) error {
 	}
 	e.warnUnknownWindow(e.cfg.Model)
 	meta := e.sessionMeta(e.cfg.Model)
+	withSessionID(meta, path)
 	if ra.name != "" {
 		meta["title"] = ra.name
 	}
@@ -270,6 +271,14 @@ func parseRun(args []string) (runArgs, error) {
 		}
 	})
 	return ra, nil
+}
+
+// withSessionID names the session in an opening event's payload, so a
+// caller reading only the --json stream can find its receipt.
+func withSessionID(meta map[string]any, logPath string) {
+	if filepath.Base(logPath) == eventsFile {
+		meta["session_id"] = filepath.Base(filepath.Dir(logPath))
+	}
 }
 
 // settingsHome returns the jas home dir ($JAS_HOME or ~/.jas).

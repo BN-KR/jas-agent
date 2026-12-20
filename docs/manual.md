@@ -457,7 +457,7 @@ tool row.
 | Up / Down | recall earlier input (from the first or last line of the input) |
 | Ctrl+L | clear the screen and reprint the banner; the session and the terminal scrollback are kept |
 | Ctrl+O | expand or collapse the latest tool output (Up/Down scroll it) |
-| Ctrl+T | show or hide the background tasks: one `/tasks` row each, the newest 8, updated live |
+| Ctrl+T | show or hide the background tasks: one `/tasks` row each, the newest 8, updated live; says so when the session has no background tasks |
 | Ctrl+C | clear the input; on an empty input, stop a running `!` command; otherwise twice quits |
 | `/` | open the command menu (Up/Down move, Tab or Enter complete, Esc hide) |
 
@@ -497,7 +497,7 @@ in the transcript is the full text the model gets.
 | `/check` | run the scenario `check` (`check:` in a trusted `.jas/scenario.yaml`) now and print a one-line verdict: `check passed: <cmd> (<time>)` or `check failed: <cmd> (exit N)`; a failure asks `send the output to the model? [y/N]`, and `y` sends the output tail as the next message, worded as `jas run`'s fix round (Ctrl-O shows the tail); if a turn ran since the check, or the chat is busy, `y` says so and sends nothing (`/check` again). Without a check it prints `no check: add check: to .jas/scenario.yaml`. While a check runs, `/check` again (or Esc) stops it and prints `check stopped`. Logs `check_ran` with `round` 1 |
 | `/bg <prompt>` | start a background researcher on the prompt (`by: owner`): a read-only agent whose report goes to the agent when it ends. Chat only; works while a reply runs. See [Background tasks](#background-tasks) |
 | `/bg ! <command>` | start a shell command as a background task (`by: owner`, no approval, no deny floor, like `!`). Bare `/bg` hints both forms; `/bg !!` is refused (a task's result always goes to the agent). Chat only; works while a reply runs. See [Background tasks](#background-tasks) |
-| `/tasks [n \| stop n]` | list background tasks (one line each, as `task_status`, or `no background tasks`); `/tasks <n>` prints the tail of task n's log (redacted, capped like a `!` preview), or the first 40 lines of a researcher's report laid out like a reply (a longer one ends with a note naming its file, `tasks/<n>.md`); `/tasks stop <n>` stops it |
+| `/tasks [n \| stop n]` | list background tasks (one line each, as `task_status`, or `no background tasks`, or `background tasks are unavailable in this session` when the session has none); `/tasks <n>` prints the tail of task n's log (redacted, capped like a `!` preview), or the first 40 lines of a researcher's report laid out like a reply (a longer one ends with a note naming its file, `tasks/<n>.md`); `/tasks stop <n>` stops it |
 | `/session` | session file, tokens used, context use |
 | `/cost` | token breakdown for the session and the last turn: `in N (C cached, P%; W cache write) · out N (R reasoning) tokens`; cached, cache-write and reasoning parts show only when the provider reported them. A background task that finishes during the last turn adds its in and out tokens to that turn's line. Tokens only, no prices |
 | `/thinking` | show or hide the model's thinking |
@@ -933,9 +933,10 @@ and `note` ([Event log](#event-log)).
   your home caches. A value you already export is kept only when it is an
   absolute path inside a folder commands can write (the project, the
   private temp or cache folder, a `sandbox_writable` grant); one that is
-  unset, empty, relative or elsewhere (such as `GOCACHE=~/.cache/go-build`
-  in your dotfiles, inside the read-only home) is replaced. The folder is
-  safe to delete.
+  unset, empty, relative (including `GOCACHE=off`) or elsewhere (such as
+  `GOCACHE=~/.cache/go-build` in your dotfiles, inside the read-only home)
+  is replaced. A variable set more than once keeps one entry: the first
+  writable value, else the session folder. The folder is safe to delete.
 - Only commands the model runs are confined. `!` and `!!` in the chat, a
   scenario's `check` and the scenario edit check run unsandboxed.
 
@@ -1045,7 +1046,7 @@ from a sandboxed command, and tools such as `gh` keep their tokens there.
 | `read` | read a file (also skill directories, hidden skills included), each line prefixed with its number and a tab (`cat -n` style); `offset` and `limit` pick a line range. A repeat of a read of the same file and range whose output is unchanged, while that earlier result is still in the history (not compacted or elided), returns a one-line note (`unchanged since your read of <path> N turns ago (same range)`) instead; the next identical read returns the content | — |
 | `ls` | list a directory | — |
 | `grep` | search file contents (`path:line:text`, at most 200 matches); `context` N (at most 10) adds N lines around each match as `path-line-text`, with `--` between separate groups | — |
-| `write` | create or overwrite a file (atomic). Overwriting a file this session has read, written or edited is refused when its content changed since (another session, process or you edited it): the model must read it again and redo the change. Changes the session made through `shell` count as outside changes | `mutating` |
+| `write` | create or overwrite a file (atomic). Overwriting a file this session has read, written or edited is refused when its content changed since (another session, process or you edited it): the model must read it again and redo the change. Such a file that can no longer be read fails the write too. Changes the session made through `shell` count as outside changes | `mutating` |
 | `edit` | replace text in a file (atomic) | `mutating` |
 | `shell` | run a command (`sh -c`; `cmd` on Windows), allowlisted env | `shell` |
 | `web_fetch`, `web_search` | fetch a page / search the web (only with `web_tools=true`; `web_fetch` refuses private and local addresses). Results start with an untrusted label; the chat reviews them at `shell` and `mutating` ([Reviewing web results](#reviewing-web-results)) | — |

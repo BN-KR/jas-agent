@@ -3,13 +3,28 @@
 > A tiny, fast coding-agent harness in Go. Inline chat, a JSONL audit trail,
 > and CI-friendly `jas run`.
 
+English | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md)
+
 The project is jas-agent; the command it installs is `jas`.
 
-**Status:** v1 — `jas` (chat), `jas run`, `jas config`, `jas auth`,
-`jas profile`, `jas sessions`, `jas memory`, `jas dream`, `jas bootstrap`. See
-[docs/design.md](docs/design.md).
+## Contents
 
-## The pitch
+- [What it does](#what-it-does)
+- [Commands](#commands)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [Chat](#chat)
+- [Configuration](#configuration)
+- [Skills](#skills)
+- [Web tools (opt-in)](#web-tools-opt-in)
+- [In CI](#in-ci)
+- [Approvals and exit codes](#approvals-and-exit-codes)
+- [Shell safety](#shell-safety)
+- [Benchmarks](#benchmarks)
+- [Documentation](#documentation)
+- [License](#license)
+
+## What it does
 
 jas is a single static Go binary for day-to-day coding with a receipt. One
 harness, two doors:
@@ -47,13 +62,32 @@ them:
   output
 
 OpenAI-compatible endpoints (OpenRouter, OpenAI, DeepSeek, Groq and other
-presets, vLLM, ollama) and native Anthropic Messages (experimental); MCP client *(planned
-v2)*. The model is the brain; jas is the nervous system.
+presets, vLLM, ollama) and native Anthropic Messages (experimental); MCP client
+*(planned)*. The model is the brain; jas is the nervous system.
 
 jas and pi do different jobs: pi goes deep on interactive coding product
 surface; jas keeps chat and project setup on a CI-grade harness (event log,
 exit codes) that a script or another agent can call. Use whichever fits the
-job — see design §14 and [docs/use-cases.md](docs/use-cases.md).
+job — see [design §14](docs/design.md#14-jas-vs-pi) and
+[docs/use-cases.md](docs/use-cases.md).
+
+## Commands
+
+| command | does |
+|---|---|
+| `jas` | inline chat in this project; the first run onboards you |
+| `jas run "task"` | one-shot task for scripts, CI and other agents (`--json`, exit codes) |
+| `jas config set\|get\|unset\|list\|init` | layered settings |
+| `jas auth add\|list\|rm\|rotate` | API keys (stored 0600, or as an env-var reference) |
+| `jas profile list\|use\|new\|show` | named bundles of skills, `AGENTS.md` and settings |
+| `jas skill install\|remove\|list` | install the `jas-run` skill where other agents find it |
+| `jas sessions` | other jas sessions in this repo, worktrees included |
+| `jas memory` | what the agent remembers, per profile and project |
+| `jas dream` | propose a memory cleanup; `list\|diff\|apply\|discard\|undo` to review it |
+| `jas bootstrap` | draft `.jas/scenario.yaml` (and optionally `AGENTS.md`) from the repo |
+| `jas sandbox check` | the shell sandbox this machine would give a session |
+
+Flags for each: [manual → Commands](docs/manual.md#commands).
 
 ## Install
 
@@ -283,6 +317,33 @@ reads it, while `jas run` keeps only the label. Tool output still goes
 through redaction. `git_clone` is
 not shipped yet.
 
+## In CI
+
+`jas run` needs no terminal and no `~/.jas/`: configure it with `JAS_*` env
+vars from the CI secret store, cap it with `--max-tokens` and `--timeout`
+(exit 7), and read the exit code. `--read-only` makes review jobs safe to
+run on every push, since the model gets only `read`, `ls` and `grep`:
+
+```sh
+# security audit: fails the job on a critical or high finding
+jas run --read-only --trust-project --timeout 20m \
+  "security audit of this repository" | tee audit.md
+! grep -q '^AUDIT: FAIL' audit.md
+
+# pull-request review, kept as an artifact or posted as a comment
+git diff origin/main...HEAD > pr.diff
+jas run --read-only --timeout 15m "review the change in pr.diff; cite file:line" > review.md
+
+# a fix job: exit 6 if the scenario check still fails after one fix round
+jas run --json --trust-project --max-tokens 300000 \
+  "make the failing tests in pkg/api pass" > events.jsonl
+```
+
+Leave `--trust-project` off for pull requests from forks, whose authors
+control `AGENTS.md` and the scenario. Recipes, the container setup and the
+full exit contract: [use cases → CI](docs/use-cases.md#4-ci--scripted-use-jas-run---json--shipped)
+and [read-only audits and reviews](docs/use-cases.md#9-read-only-audits-and-reviews---read-only-security-audit--shipped).
+
 ## Approvals and exit codes
 
 `--approve never|shell|mutating` (or `jas config set approve`) gates tool
@@ -366,28 +427,29 @@ image.
 model calls and needs no API key. `make perf` runs the gated cold-start test
 (`JAS_PERF_TESTS=1`).
 
-## Demo
+## Documentation
 
-![jas chat: ask for a multi-file refactor, watch it write code and tests, run !go test, then git diff --stat](docs/demo.gif)
+- **[Manual](docs/manual.md)** — every command, flag, setting, chat command,
+  exit code and event type
+- **[Providers](docs/providers.md)** — OpenRouter, ollama, local servers,
+  OpenAI and other presets, native Anthropic, Microsoft Foundry
+- **[Use cases](docs/use-cases.md)** — pair programming, one-shot and CI runs,
+  delegation from another agent, read-only audits, project init and
+  `jas bootstrap`, and what jas deliberately isn't
+- **[Event log](docs/event-log.md)** — the versioned JSONL contract behind
+  `--json`
+- **[Design](docs/design.md)** — architecture and scope; how jas compares
+  with pi is [§14](docs/design.md#14-jas-vs-pi). Design-review decisions:
+  [#1](https://github.com/jasonli0226/jas-agent/issues/1)–[#13](https://github.com/jasonli0226/jas-agent/issues/13)
+- **[Changelog](CHANGELOG.md)** · **[Contributing](CONTRIBUTING.md)** ·
+  **[Security](SECURITY.md)**
 
-To re-record it, install [vhs](https://github.com/charmbracelet/vhs) (it also
-needs `ttyd` and `ffmpeg`), build `bin/jas`, and run `vhs demo.tape` from the
-repo root. It makes real model calls on a throwaway copy of `bench/fixture`;
-the key comes from `jas auth add openrouter` (or `OPENROUTER_API_KEY`).
+Core bets:
 
-## Design
-
-Full design in [docs/design.md](docs/design.md); how jas compares with pi is
-§14. Real-world use in
-[docs/use-cases.md](docs/use-cases.md) — interactive pair programming, one-shot
-`jas run`, project init (proposed) and study→scenario (`jas bootstrap`), CI runs, and
-what jas deliberately isn't. Core bets:
-
-1. Small core, pluggable everything — 6 interfaces total (§3)
+1. Small core, pluggable everything — 6 interfaces total
+   ([design §3](docs/design.md#3-architecture))
 2. Inline chat and `jas run` share one harness (tools, approvals, event log)
 3. JSONL event log = checkpoint/resume + audit, no extra machinery
-
-Design-review decisions: [#1](https://github.com/jasonli0226/jas-agent/issues/1)–[#13](https://github.com/jasonli0226/jas-agent/issues/13).
 
 ## License
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/jasonli0226/jas-agent/internal/assert"
 	"github.com/jasonli0226/jas-agent/internal/testutil"
 	"github.com/jasonli0226/jas-agent/providers/fake"
+	"github.com/jasonli0226/jas-agent/scenario"
 )
 
 const checkScenario = "check: test -f ok\n"
@@ -230,4 +232,31 @@ func TestCheckFailedNotice_Status(t *testing.T) {
 	assert.Contains(t, checkFailedNotice("make test", core.CheckResult{ExitCode: 2}, same), "(exit 2)")
 	assert.Contains(t, checkFailedNotice("make test", core.CheckResult{ExitCode: -1, TimedOut: true}, same), "(timed out)")
 	assert.Contains(t, checkFailedNotice("make test", core.CheckResult{ExitCode: -1}, same), "(could not run)")
+}
+
+type memLog struct {
+	types    []string
+	payloads []any
+}
+
+func (l *memLog) Append(typ string, d any) error {
+	l.types = append(l.types, typ)
+	l.payloads = append(l.payloads, d)
+	return nil
+}
+func (l *memLog) AppendID(typ string, d any) (string, error) {
+	return "", l.Append(typ, d)
+}
+func (l *memLog) AppendSync(typ string, d any) error { return l.Append(typ, d) }
+func (l *memLog) Sync() error                        { return nil }
+func (l *memLog) Close() error                       { return nil }
+
+func TestRunCheckHook_Round2SkipsWhenNeverRan(t *testing.T) {
+	proj := checkProject(t, false)
+	e := &env{scenario: &scenario.Scenario{Check: "test -f ok"}, root: proj, red: &core.Redactor{}}
+	log := &memLog{}
+	hook := runCheckHook(e, log, func() bool { return false })
+	out := hook(context.Background(), 2, "final")
+	assert.Eq(t, out.Failed, false)
+	assert.Eq(t, len(log.types), 0)
 }

@@ -116,6 +116,7 @@ func printSummary(w io.Writer, s receipt.Summary) {
 	for _, c := range s.Checks {
 		fmt.Fprintf(w, "check round %d: %s → exit %d\n", c.Round, c.Cmd, c.ExitCode)
 	}
+	printOutputChecks(w, s.OutputChecks)
 	if s.ScenarioHash != "" {
 		fmt.Fprintf(w, "scenario: %s\n", s.ScenarioHash)
 	}
@@ -128,6 +129,17 @@ func printSummary(w io.Writer, s receipt.Summary) {
 	if s.FinalMessage != "" {
 		fmt.Fprintf(w, "final message:\n%s\n", s.FinalMessage)
 	}
+}
+
+func printOutputChecks(w io.Writer, checks []receipt.OutputCheck) {
+	if len(checks) == 0 {
+		return
+	}
+	if last := checks[len(checks)-1]; last.Valid {
+		fmt.Fprintf(w, "output: valid (round %d)\n", last.Round)
+		return
+	}
+	fmt.Fprintf(w, "output: invalid after %d rounds\n", len(checks))
 }
 
 func statusCounts(m map[string]int) string {

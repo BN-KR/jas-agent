@@ -33,12 +33,12 @@ func (e *NewerVersionError) Error() string {
 
 // eachEvent calls fn for every readable event and returns the line numbers
 // of unreadable ones. Blank lines are skipped silently. Once fn returns
-// false the rest of r is still drained, so a caller hashing r sees every
-// byte.
+// false reading stops, leaving the rest of r unread: a caller hashing
+// through r must drain it afterwards.
 func eachEvent(r io.Reader, fn func(line int, h header, raw []byte) bool) ([]int, error) {
 	var unreadable []int
 	stopped := false
-	err := core.ScanEvents(r, func(line int, raw []byte) {
+	err := core.ScanEvents(stopReader{r, &stopped}, func(line int, raw []byte) {
 		if stopped {
 			return
 		}
@@ -57,6 +57,20 @@ func eachEvent(r io.Reader, fn func(line int, h header, raw []byte) bool) ([]int
 		stopped = !fn(line, h, raw)
 	})
 	return unreadable, err
+}
+
+// stopReader ends the stream once *stop is set, so a caller that needs only
+// the first events does not drain a large log.
+type stopReader struct {
+	r    io.Reader
+	stop *bool
+}
+
+func (s stopReader) Read(p []byte) (int, error) {
+	if *s.stop {
+		return 0, io.EOF
+	}
+	return s.r.Read(p)
 }
 
 // lastOpen tracks whether the newest open (events after the last

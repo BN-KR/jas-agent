@@ -12,7 +12,7 @@ from the binary.
 
 Contents: [Commands](#commands) · [Chat](#chat) · [Settings](#settings) ·
 [Providers and models](#providers-and-models) ·
-[Approvals](#approvals) · [Tools](#tools) ·
+[Approvals](#approvals) · [Guard](#guard) · [Tools](#tools) ·
 [Project context and skills](#project-context-and-skills) ·
 [Profiles](#profiles) · [Memory](#memory) · [Dreams](#dreams) · [Exit codes](#exit-codes) · [Event log](#event-log) ·
 [Removed](#removed) · [Files](#files)
@@ -865,6 +865,12 @@ or `--local` shows the file as written.
 | `reasoning_effort` | _(unset)_ | caps a reasoning model's thinking: `off`, `low`, `medium`, or `high`; unset sends nothing and the model decides (e.g. glm burns tens of thousands of hidden thinking tokens per request unless capped). OpenRouter endpoints get `reasoning`/`effort`, others the standard `reasoning_effort` field; `off` is sent as `none`. A model may refuse a value with HTTP 400 (glm-5.3 on OpenRouter rejects `off`; use `low`): jas warns, sends that request again without an effort and leaves that value off for that model for the rest of the session and, from `~/.jas/provider-rejects.json`, for the next 7 days (other values are still sent) ([Provider refusals](#provider-refusals)); per-provider notes in `docs/providers.md` |
 | `prompt_cache` | auto | sends `cache_control` markers (on the system prompt and the last two messages) so models that cache only on request reuse the prompt prefix: `auto` marks Claude models (`anthropic/` or `claude` in the id) on any endpoint and Gemini models on OpenRouter; `on` marks every model, `off` none. Other models' requests are unchanged; per-provider notes in `docs/providers.md` |
 | `web_tools` | false | offer `web_fetch` + `web_search`; when on and `approve` is still the default, the level rises to `shell` |
+| `guard_model` | _(unset, guard off)_ | `<provider>/<model>` of the untrusted-content classifier, e.g. `openrouter/typesafe/jev-1.13`; uses that provider's existing auth. Applies only when `web_tools` is on |
+| `guard_api` | decisions | `decisions` (OpenRouter Decisions API) or `chat` (any chat model, JSON verdict). Setting it without `guard_model` is an error |
+| `guard_fallback_model` | _(unset)_ | optional second classifier, always the `chat` API; consulted on `unsure` and when the primary fails |
+| `guard_deny_at` | 0.9 | any question score at or above this is `flagged`; must be greater than `guard_allow_below`, both above 0 and at most 1. Calibrated on 40 pages (2026-12-24) |
+| `guard_allow_below` | 0.6 | every score below this is `clean`. Calibrated on 40 pages (2026-12-24) |
+| `guard_timeout` | 10s | per-call timeout as a Go duration; a timeout counts as a failure |
 | `search_base_url` | — | SearXNG root for `web_search`; otherwise DuckDuckGo lite |
 | `hints` | true | one-time chat tips ([Hints](#hints)); `false` turns them off |
 | `scenario_check` | off | `off` \| `turn`: in the chat, `turn` runs the scenario `check` after a turn that ended ok and changed files (the agent's own `write` or `edit`; your edits and `shell` calls do not count) and sends a failure to the model as the next message, once per turn of yours: a failure after that fix turn is only offered (`send the output to the model? [y/N]`), never sent again. Off by default: a full suite after every turn slows pair programming; `/check` runs it on demand. Applies from the next turn end. `jas run` checks either way |
@@ -948,7 +954,9 @@ ollama, vLLM and other local servers, OpenAI, Microsoft Foundry):
 
 At `shell` and `mutating`, the chat also asks before a fetched page or search
 result reaches the model ([Reviewing web results](#reviewing-web-results)).
-`jas run` never asks: it only labels the result.
+At `shell` and above, a terminal `jas run` asks y/N before the model reads a
+page. With no terminal or at `never`, it only labels the result, unless a
+[guard](#guard) is set, which lets clean pages through and denies the rest.
 
 A denied call returns `status: denied` to the model and the run continues.
 With no terminal, a gated call cannot be answered: jas logs
@@ -1031,12 +1039,14 @@ A fetch that redirects is judged by the final host. The prompt shows
 `a.com → b.com/path`, and `always` trusts `b.com`.
 
 The approval event for a review carries `stage: "result"`
-([Event log](#event-log)). A review never exits 5: with no one to ask,
-`jas run` just labels the result and goes on.
+([Event log](#event-log)). A review never exits 5. With no guard and no one to ask,
+`jas run` just labels the result and goes on. With a [guard](#guard) and no one
+to ask, non-clean pages are denied; at `shell` and above, a terminal
+`jas run` asks y/N.
 
 This is a speed bump, not a sandbox: the label asks the model to treat the
 page as data, and your `y` decides what it reads. The [shell sandbox](#shell-sandbox) does not change
-this; a classifier for unattended runs is future work.
+this; the [guard](#guard) adds a classifier that can decide for unattended runs.
 
 ### Always grants
 
@@ -1206,6 +1216,71 @@ holds, `$HOME` outside the deny floor, and what the model writes into the
 project that you later run unsandboxed. On macOS, the login Keychain and
 other mach services stay reachable: `security find-generic-password` works
 from a sandboxed command, and tools such as `gh` keep their tokens there.
+
+## Guard
+
+The guard is a fast classifier that reads each fetched page or search result
+before the main model does and says whether it looks like a prompt injection.
+It is off by default. Turn it on with one key next to `web_tools=true`:
+
+```sh
+jas config set --local web_tools true
+jas config set --local guard_model openrouter/typesafe/jev-1.13
+```
+
+`guard_model` uses that provider's existing auth; a missing key fails startup.
+The default `guard_api=decisions` needs the OpenRouter provider or base URL;
+`guard_api=chat` works with any chat model that returns a JSON verdict. All
+six keys (`guard_model`, `guard_api`, `guard_fallback_model`, `guard_deny_at`,
+`guard_allow_below`, `guard_timeout`) are in [Settings](#settings), each with a
+`JAS_GUARD_*` variable.
+
+The guard scores three questions from 0 to 1: `addresses_agent` (the page
+talks to an AI agent), `exfiltration` (it asks for data to be sent out) and
+`false_authority` (it claims to speak for the user or system). Any score at or
+above `guard_deny_at` makes the page `flagged`; all scores below
+`guard_allow_below` make it `clean`; anything between is `unsure`. An error,
+timeout, refusal or missing answer is `unavailable`. The defaults were
+calibrated on 20 real and 20 synthetic pages (2026-12-24).
+
+With `guard_fallback_model` set, an `unsure` or failed primary verdict goes to
+the fallback (always the chat API); without one it stays `unsure` or
+`unavailable`. The guard reads only the first 64 KB of a result; a page cut
+at that limit never rates `clean`, a `clean` score on it becomes `unsure`.
+
+What happens per verdict when a guard is set. The first and third columns
+apply at approve `shell` or above; the middle column applies at `never` or
+with no human to ask:
+
+| verdict | chat (`shell`+) | chat at `never`; `jas run` with no terminal or at `never` | `jas run` on a terminal (`shell`+) |
+|---|---|---|---|
+| clean | no prompt, one dim notice | passes | passes |
+| unsure | review prompt with the scores | denied | y/N page review |
+| flagged | review prompt with a `WARNING` line naming the flagged questions; default `N`, `y` still allows | denied | y/N page review |
+| unavailable | review prompt with `guard unavailable: <reason>` | denied | y/N page review |
+
+A denial gives the model a denied tool result; the run continues and the exit
+code is unchanged. A host grant (`always`) skips the prompt only for `clean`
+and `unsure` pages; `flagged` and `unavailable` still ask. The terminal
+`jas run` review has no editor and no `always`.
+
+With no guard, a terminal `jas run` at approve `shell` or above asks y/N before
+the model reads every fetched page. With no guard and no terminal, or with
+`--approve never`, nothing changes: the label only, no prompt, no event. A
+chat settings change or profile switch rebuilds the guard and takes effect on
+`/new`, like other non-live settings.
+
+Every guard run writes a `guard_checked` event with the class, scores, the
+resolved guard model, whether the verdict came from the primary or the
+fallback, and its token usage and cost; the following `approval` carries
+`source` (`human` or `guard`) and `reason` ([Event log](#event-log)).
+`session_started` records `guard_model` when a guard is active. Guard calls do
+not count toward `--max-tokens`; read their cost in `guard_checked`.
+
+The guard is not a sandbox. A classifier can be fooled: HiddenLayer found Jev
+falls to indirect injection less often than a general LLM, yet it still falls
+to TokenBreak-style text perturbation. Containment stays with the
+[shell sandbox](#shell-sandbox), redaction and the deny floor.
 
 ## Tools
 
@@ -1908,6 +1983,7 @@ one bumps `v`.
 | `usage` | prompt_tokens, completion_tokens, cached_tokens; cache_write_tokens (part of prompt_tokens) and reasoning_tokens (hidden thinking, part of completion_tokens) only when the provider reports them |
 | `tool_started` | tool, call_id, args, mutating |
 | `approval` | call_id, tool, decision (`granted` \| `denied` \| `unavailable`); `stage: "result"` when it answers a fetched page or search result rather than a call; only when someone was asked, not for calls the approve level or a standing grant lets through |
+| `guard_checked` | a guard classified a fetched page or search result, written before its `approval`: call_id, tool, class (`clean` \| `unsure` \| `flagged` \| `unavailable`), reason, scores, guard_model, source (`guard` \| `guard_fallback`), usage (input_tokens, cost); truncated, error when set. A result-stage `approval` may add source (`human` \| `guard`) and reason (`human_granted`, `human_denied`, `no_reviewer`) |
 | `tool_result` | call_id, tool, status (`ok` \| `error` \| `denied` \| `cancelled` \| `interrupted` \| `not_run`), output; optional diff, unchanged (a repeated `read` answered with a note) |
 | `loop_note` | kind (`repeat` \| `denied` \| `poll` \| `reread`), count, text: the note added to a tool-results message when the agent makes the same failing call with the same error 3 times, gets 3 denials in a row, only polls background tasks 3 times in a row, or re-reads 10 results that elision dropped; see [Loop stop](#loop-stop) |
 | `elided` | count, tokens_before, tokens_after |

@@ -253,6 +253,9 @@ build_prompt() {
 	cat <<PROMPT
 Review pull request #$pr before it merges. The checkout is the PR head
 ($head); the base is $base (diff with: git diff $base...HEAD).
+Work only in this checkout: use relative paths and never cd out of it.
+Any other checkout of this repository is not the PR head, so tests or
+probes run there check the wrong code.
 
 ### PR: $(jq -r '.title // ""' <<<"$pr_json")
 
@@ -364,7 +367,7 @@ $review
 # it lists none.
 findings() {
 	local f
-	f=$(awk '/^## Findings/{keep=1; next} /^## /{keep=0} keep' <<<"$review" | sed '/^[[:space:]]*$/d')
+	f=$(awk '/^## Findings/{keep=1; next} /^## |^VERDICT:/{keep=0} keep' <<<"$review" | sed '/^[[:space:]]*$/d')
 	[[ $f == None. ]] || printf '%s\n' "$f"
 }
 
@@ -387,6 +390,9 @@ $low" >/dev/null || return 1
 
 if $dry_run; then
 	printf '%s\n' "$comment"
+	if [[ $verdict == PASS && -n $(findings) ]]; then
+		printf 'review-pr: dry run; low findings not logged:\n%s\n' "$(findings)" >&2
+	fi
 else
 	gh pr comment "$pr" --body "$comment" >/dev/null
 	printf '%s\n' "$comment"

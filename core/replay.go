@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -62,8 +63,15 @@ type ReplayState struct {
 	// unscored after a resume.
 	Tainted    bool
 	TaintHeads []UntrustedHead
-
-	pendingTaint bool // a tainted delivery the next prompt must not clear
+	// PendingTaintTasks lists the tasks whose tainted report was delivered
+	// after the last user message other than a steer: no message has carried
+	// them yet, so the next owner prompt does not vouch for them and a resume
+	// taints them as pending deliveries.
+	PendingTaintTasks []int
+	// ReportTaintTasks lists the tasks whose tainted report keeps Tainted set
+	// at the end of the log, so a resume can give the guard their report head
+	// instead of an empty one. It is cleared and kept with Tainted.
+	ReportTaintTasks []int
 }
 
 // InterruptedCall is a tool call that never logged a result. Status is
@@ -138,7 +146,10 @@ func Replay(path string) (ReplayState, error) {
 	}
 	defer f.Close()
 
-	rp := &replayer{}
+	rp := &replayer{taintedTasks: taintedTasks(f)}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return ReplayState{}, fmt.Errorf("read session: %w", err)
+	}
 	sc := newLogScanner(f)
 	n := 0
 	for {
@@ -175,6 +186,28 @@ func Replay(path string) (ReplayState, error) {
 	return rp.st, nil
 }
 
+// taintedTasks is the ids of tasks whose task_finished carried tainted. It
+// is a pre-pass because a task_output result can be logged before its
+// task's task_finished.
+func taintedTasks(r io.Reader) map[int]bool {
+	ids := map[int]bool{}
+	sc := newLogScanner(r)
+	for {
+		line, over, ok := sc.next()
+		if !ok {
+			return ids
+		}
+		var ev struct {
+			Type    string `json:"type"`
+			TaskID  int    `json:"task_id"`
+			Tainted bool   `json:"tainted"`
+		}
+		if !over && json.Unmarshal(line, &ev) == nil && ev.Type == EvTaskFinished && ev.Tainted {
+			ids[ev.TaskID] = true
+		}
+	}
+}
+
 // replayer folds events into messages. Tool results are held back until the
 // next message event so they can be emitted as one user message in the
 // assistant's tool_use order.
@@ -183,10 +216,13 @@ type replayer struct {
 	started  bool
 	order    []string                          // tool_use ids awaiting results, in call order
 	names    map[string]string                 // tool_use id → tool name
+	inputs   map[string]json.RawMessage        // tool_use id → call input
 	results  map[string]providers.ContentBlock // results seen so far
 	firstID  string                            // event id of the first result seen
 	ran      map[string]bool                   // tool_use ids with a tool_started event
 	injected []string                          // injected texts for the pending results message
+
+	taintedTasks map[int]bool // from the pre-pass: task ids whose task_finished carried tainted
 }
 
 func (r *replayer) notef(format string, a ...any) {
@@ -314,16 +350,20 @@ func (r *replayer) apply(line int, ev replayLine) {
 			Type: EvTaskFinished, ID: ev.TaskID, Kind: ev.Kind, State: ev.State,
 			ExitCode: ev.TaskExit, StopReason: ev.StopReason, Outcome: outcome,
 			Duration: ev.DurationMS, Reason: ev.Reason,
-			InTokens: ev.InTokens, OutTokens: ev.OutTokens,
+			InTokens: ev.InTokens, OutTokens: ev.OutTokens, Tainted: ev.Tainted,
 		})
-		r.st.PendingTasks = append(r.st.PendingTasks, PendingTask{ID: ev.TaskID, Text: ev.Result})
+		r.st.PendingTasks = append(r.st.PendingTasks, PendingTask{ID: ev.TaskID, Text: ev.Result, Tainted: ev.Tainted})
 	case EvTaskDelivered:
 		r.st.MaxTaskID = max(r.st.MaxTaskID, ev.TaskID)
 		r.st.TaskEvents = append(r.st.TaskEvents, TaskEvent{Type: EvTaskDelivered, ID: ev.TaskID, Via: ev.Via})
 		if ev.Tainted {
-			r.st.Tainted, r.st.pendingTaint = true, true // no head: the report text is not in this event
+			r.st.Tainted = true // the report head is read from the task's log on resume
+			r.st.PendingTaintTasks = append(r.st.PendingTaintTasks, ev.TaskID)
+			r.st.ReportTaintTasks = append(r.st.ReportTaintTasks, ev.TaskID)
+			if n := len(r.st.ReportTaintTasks); n > maxTaintHeads { // the executor keeps no more heads
+				r.st.ReportTaintTasks = slices.Clone(r.st.ReportTaintTasks[n-maxTaintHeads:])
+			}
 		}
-
 		r.st.PendingTasks = slices.DeleteFunc(r.st.PendingTasks, func(p PendingTask) bool { return p.ID == ev.TaskID })
 	}
 }
@@ -334,15 +374,35 @@ func (r *replayer) noteTaint(ev replayLine) {
 	if ev.Status != statusOK {
 		return
 	}
-	h, ok := parseUntrustedOutput(ev.Output)
-	if !ok {
-		return
+	var h UntrustedHead
+	if r.names[ev.CallID] == TaskOutputTool {
+		// Judged only by the logged flag: report text is attacker-shaped and
+		// must never be able to imitate (or dodge) a label.
+		if !r.taintedReport(ev.CallID) {
+			return
+		}
+		h = UntrustedHead{Source: ReportSource, Text: ev.Output}
+	} else {
+		var ok bool
+		if h, ok = parseUntrustedOutput(ev.Output); !ok {
+			return
+		}
 	}
 	r.st.Tainted = true
 	r.st.TaintHeads = append(r.st.TaintHeads, h)
 	if n := len(r.st.TaintHeads); n > maxTaintHeads {
 		r.st.TaintHeads = slices.Clone(r.st.TaintHeads[n-maxTaintHeads:])
 	}
+}
+
+func (r *replayer) taintedReport(callID string) bool {
+	var in struct {
+		ID *int `json:"id"`
+	}
+	if json.Unmarshal(r.inputs[callID], &in) != nil || in.ID == nil {
+		return false
+	}
+	return r.taintedTasks[*in.ID]
 }
 
 // clearTaint mirrors the live rule: a human prompt in the chat vouches for
@@ -355,11 +415,11 @@ func (r *replayer) clearTaint(ev replayLine) {
 		return
 	}
 	if r.st.Kind == "run" || (ev.Vouched != nil && !*ev.Vouched) {
-		r.st.pendingTaint = false // the delivery rode this message; Tainted is already set
+		r.st.PendingTaintTasks = nil // the delivery rode this message; Tainted is already set
 		return
 	}
-	r.st.Tainted, r.st.TaintHeads = r.st.pendingTaint, nil
-	r.st.pendingTaint = false
+	r.st.Tainted, r.st.TaintHeads = len(r.st.PendingTaintTasks) > 0, nil
+	r.st.ReportTaintTasks, r.st.PendingTaintTasks = r.st.PendingTaintTasks, nil
 }
 
 // compact replaces the history before first_kept_id with the summary, as the
@@ -426,10 +486,12 @@ func (r *replayer) add(id string, role providers.Role, content []wireBlock) {
 
 func (r *replayer) expectResults(content []wireBlock) {
 	r.names = map[string]string{}
+	r.inputs = map[string]json.RawMessage{}
 	for _, b := range content {
 		if b.Type == providers.BlockToolUse {
 			r.order = append(r.order, b.ToolUseID)
 			r.names[b.ToolUseID] = b.Name
+			r.inputs[b.ToolUseID] = b.Input
 		}
 	}
 	r.results = map[string]providers.ContentBlock{}
@@ -477,7 +539,7 @@ func (r *replayer) flushResults(final bool) {
 	}
 	r.st.Messages = append(r.st.Messages, providers.Message{Role: providers.RoleUser, Content: blocks})
 	r.st.MessageIDs = append(r.st.MessageIDs, r.firstID)
-	r.order, r.results, r.names, r.ran, r.firstID, r.injected = nil, nil, nil, nil, "", nil
+	r.order, r.results, r.names, r.inputs, r.ran, r.firstID, r.injected = nil, nil, nil, nil, nil, "", nil
 }
 
 // ResumeModel picks the model for a resumed session: the file's model when

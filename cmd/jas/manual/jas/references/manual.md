@@ -1346,6 +1346,16 @@ would otherwise be shown (a level prompt, a skill write that must ask). A
 `web_fetch` is checked before it runs and its page again after it returns; the
 two checks ask different questions.
 
+Background researchers are scored too, under the same rules: a researcher
+that has read an untrusted web result has its unasked guarded calls checked,
+with its research prompt as the task. A non-clean verdict parks a
+`[research#N] review <tool> after untrusted content: … allow this call? [y/N]`
+prompt that opens when the chat is idle, like a researcher's other prompts; at
+`never` it is denied. Its notices (`checked <tool>: clean …`, the allowed-once
+answer to `a`) carry the same `[research#N]` prefix. When the guard denied any of its calls with no one to
+review them, the report delivered to the agent carries
+`[guard denied N call(s) in this research]` after its header line.
+
 Taint is what makes a session subject to action checks. The session is tainted
 once the model has been given an untrusted web result (one the page guard
 passed or you allowed), or a delivered `task_research` report (or a
@@ -1368,7 +1378,13 @@ The rules:
 - A resumed or reloaded session restores taint from its log: it starts tainted
   when the log holds, since its last chat prompt (for a `jas run` log, ever), an
   untrusted result that passed review or a tainting research report. In the
-  chat, your next prompt clears it as usual.
+  chat, your next prompt clears it as usual, except for a tainting research
+  report that no message has carried yet (one injected into tool results, or
+  one the log recorded as delivered before jas stopped): it rides your next
+  prompt, so that prompt keeps it. The guard sees the report's head, read from
+  its `.md` file. In a log written before `task_finished` recorded `tainted`,
+  a held research report and a `task_output` result of a researcher that ran
+  before the resume are restored untainted: old logs are not fixed.
 
 What to expect:
 
@@ -1381,9 +1397,9 @@ What to expect:
   `guard_checked`.
 - Taint clears on your next chat prompt while the untrusted text may still be in
   the context, so an injection that waits for that prompt acts unscored.
-- Researchers' own actions are not scored. A page the guard rates clean can
-  still steer a researcher's `shell` where it runs unasked; only their report
-  taints the main session.
+- Only web results taint. A page read through `shell` (`curl`, say) taints
+  neither the session nor a researcher, so calls after it are not scored
+  (#520).
 - It is not containment. A classifier can be fooled; the shell sandbox, deny
   floor and redaction stay the boundary.
 
@@ -2116,7 +2132,7 @@ one bumps `v`.
 | `injected` | text added to a tool-results message: finished background task results in the chat (tasks: their ids); older builds' farm wrote it too |
 | `shell_ran` | your `!` / `!!` command finished: command, output, exit code, error, cancelled, truncated, local (`!!`) |
 | `task_started` | a background task began (chat only, never in `jas run`): task_id, kind (`shell` \| `research`), label (the command or the prompt's first line, redacted), by (`agent` \| `owner`), log (log or report file path) |
-| `task_finished` | a background task ended (chat only, never in `jas run`): task_id, kind (`shell` \| `research`), state (`done` \| `failed` \| `stopped` \| `timed_out`), exit_code (always present, `null` when the task ended without one), stop_reason (`stopped-by-user` \| `timeout` \| `session-ended`, only when there is no exit code), outcome (`done` \| `failed` \| `unconfirmed` — whether the task reached a confirmed result), duration_ms, reason (why a researcher failed, e.g. `tokens`), in_tokens and out_tokens (a researcher's token use), result (the text handed to the agent) |
+| `task_finished` | a background task ended (chat only, never in `jas run`): task_id, kind (`shell` \| `research`), state (`done` \| `failed` \| `stopped` \| `timed_out`), exit_code (always present, `null` when the task ended without one), stop_reason (`stopped-by-user` \| `timeout` \| `session-ended`, only when there is no exit code), outcome (`done` \| `failed` \| `unconfirmed` — whether the task reached a confirmed result), duration_ms, reason (why a researcher failed, e.g. `tokens`), in_tokens and out_tokens (a researcher's token use), result (the text handed to the agent), tainted (a researcher that read untrusted content; omitted when false) |
 | `task_delivered` | a finished task's result reached the agent (chat only, never in `jas run`): task_id, via (`inject` \| `message`); tainted (true when a researcher's report counts as untrusted content for [guard actions](#guard-actions)) |
 | `budget_stop` | reason (`tokens` \| `timeout`); for tokens: pool, limit, used (cached prompt tokens at `cached_token_weight`, cache writes at `cache_write_weight`; raw counts are on `usage`), want |
 | `wrap_up` | reason (`timeout` \| `turn_cap` \| `tokens` \| `stuck`), max_tokens, forced (`true` on the retry with `tool_choice: none` after a wrap-up reply called tools): `--wrap-up` asked for the final answer at the turn cap, before the token cap leaves less than one output cap, once `--timeout` leaves less than its time reserve, or when the loop stop ends the message (exit 4); a cut-off `tokens` reply ends at the token cap (exit 7) |

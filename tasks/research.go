@@ -146,6 +146,7 @@ func (m *Manager) runResearch(ctx context.Context, j *job, r Researcher) {
 		report = lastAssistantText(r.Session.Messages())
 	}
 	tainted := researcherTainted(r)
+	guardDenied := researcherGuardDenials(r)
 	// Before the report file exists: task_output reads it without checking
 	// the task's state, so the taint must already be visible.
 	m.mu.Lock()
@@ -158,7 +159,7 @@ func (m *Manager) runResearch(ctx context.Context, j *job, r Researcher) {
 
 	t := m.snapshot(j)
 	t.State, t.StopReason, t.Outcome, t.Ended = state, m.stopReason(j, stopReason), outcome, m.now()
-	text := researchResult(t, reason, report, writeErr, m.policy.OutputLimit(), m.redact)
+	text := researchResult(t, reason, report, guardDenied, writeErr, m.policy.OutputLimit(), m.redact)
 	m.mu.Lock()
 	j.State, j.Ended = t.State, t.Ended
 	j.StopReason, j.Outcome = t.StopReason, t.Outcome
@@ -172,15 +173,29 @@ func (m *Manager) runResearch(ctx context.Context, j *job, r Researcher) {
 	}, tainted, report)
 }
 
+// researcherExec is r's executor, nil when it has none.
+func researcherExec(r Researcher) *core.Executor {
+	if r.Session == nil {
+		return nil
+	}
+	return r.Session.Executor()
+}
+
 // researcherTainted reports whether r's session read untrusted content. It
 // must run before the session closes and before any later prompt could
 // clear it.
 func researcherTainted(r Researcher) bool {
-	if r.Session == nil {
-		return false
-	}
-	ex := r.Session.Executor()
+	ex := researcherExec(r)
 	return ex != nil && ex.Tainted()
+}
+
+// researcherGuardDenials counts the calls the guard denied in r's session;
+// like researcherTainted it must run before the session closes.
+func researcherGuardDenials(r Researcher) int {
+	if ex := researcherExec(r); ex != nil {
+		return ex.GuardDenials()
+	}
+	return 0
 }
 
 // researchState maps a researcher's turn to a task state, failure reason,

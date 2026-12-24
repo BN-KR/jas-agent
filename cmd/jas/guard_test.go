@@ -99,7 +99,7 @@ func TestBuildGuard_KeyRedacted(t *testing.T) {
 	assert.NoErr(t, err)
 	d := g.(*guard.Chain).Primary.(*guard.Decisions)
 	d.BaseURL = srv.URL
-	_, _, _, _, err = d.Score(context.Background(), core.UntrustedResult{Text: "page"})
+	_, _, _, _, err = d.Score(context.Background(), guard.Prompt{Text: "page", Questions: guard.Questions})
 	if err == nil {
 		t.Fatal("want an error")
 	}
@@ -107,6 +107,10 @@ func TestBuildGuard_KeyRedacted(t *testing.T) {
 }
 
 type stubGuard struct{}
+
+func (stubGuard) CheckAction(context.Context, core.UntrustedAction) (core.Verdict, error) {
+	return core.Verdict{Class: core.VerdictClean}, nil
+}
 
 func (stubGuard) Check(context.Context, core.UntrustedResult) (core.Verdict, error) {
 	return core.Verdict{Class: core.VerdictClean}, nil
@@ -194,4 +198,73 @@ func TestRun_SessionStartedGuardModel(t *testing.T) {
 	assert.Eq(t, has, false)
 	_, has = first()["guard_model"]
 	assert.Eq(t, has, false)
+}
+
+func TestChatExecutor_GuardActionsWired(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		e := testEnv(t)
+		e.cfg.WebTools, e.cfg.GuardModel, e.cfg.GuardActions, e.guard = true, "openrouter/typesafe/jev-1.13", on, stubGuard{}
+		b := &chatBackend{e: e}
+		c, _ := b.configProv(e.provider, e.cfg.Provider, e.cfg.BaseURL, "m", nil, core.NewQuietUI(), core.AllowAll{}, tasks.Config{})
+		assert.Eq(t, c.Exec.GuardActions, on)
+		v, has := c.Meta["guard_actions"]
+		assert.Eq(t, has, on)
+		if on {
+			assert.Eq(t, v, true)
+		}
+	}
+}
+
+func TestChatExecutor_GuardActionsNeedsGuard(t *testing.T) {
+	e := testEnv(t)
+	e.cfg.GuardActions, e.cfg.WebTools = true, false
+	e.guard = stubGuard{}
+	b := &chatBackend{e: e}
+	c, _ := b.configProv(e.provider, e.cfg.Provider, e.cfg.BaseURL, "m", nil, core.NewQuietUI(), core.AllowAll{}, tasks.Config{})
+	assert.Eq(t, c.Exec.GuardActions, false)
+	_, has := c.Meta["guard_actions"]
+	assert.Eq(t, has, false)
+}
+
+func TestRunExecutor_GuardActionsWired(t *testing.T) {
+	first := func(env ...string) map[string]any {
+		url, _ := testutil.FakeOpenAI(t, []fake.Turn{{Text: "hi"}})
+		out, errOut, code := runJas(t, append([]string{"JAS_MODEL=m", "JAS_BASE_URL=" + url, "JAS_API_KEY=k", "OPENROUTER_API_KEY=ork"}, env...), "run", "--json", "hi")
+		if code != 0 {
+			t.Fatalf("code %d: %s", code, errOut)
+		}
+		line, _, _ := strings.Cut(out, "\n")
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("%v: %q %q", err, line, errOut)
+		}
+		return m
+	}
+	on := first("JAS_WEB_TOOLS=true", "JAS_GUARD_MODEL=openrouter/typesafe/jev-1.13", "JAS_GUARD_ACTIONS=true")
+	assert.Eq(t, on["guard_actions"], true)
+	_, has := first("JAS_WEB_TOOLS=true", "JAS_GUARD_MODEL=openrouter/typesafe/jev-1.13")["guard_actions"]
+	assert.Eq(t, has, false)
+}
+
+// TestRunCmd_GuardActionsSticky pins jas run's wiring: the executor scores
+// actions, and the session keeps taint across its prompts (the check fix
+// round) because nobody is there to vouch for them.
+func TestRunCmd_GuardActionsSticky(t *testing.T) {
+	url, _ := testutil.FakeOpenAI(t, []fake.Turn{{Text: "hi"}})
+	inProcessRun(t, "JAS_MODEL=m", "JAS_BASE_URL="+url, "JAS_API_KEY=k", "OPENROUTER_API_KEY=ork",
+		"JAS_WEB_TOOLS=true", "JAS_GUARD_MODEL=openrouter/typesafe/jev-1.13", "JAS_GUARD_ACTIONS=true")
+	var got core.RunConfig
+	old := coreRun
+	coreRun = func(ctx context.Context, c core.RunConfig) (core.Summary, error) {
+		got = c
+		return old(ctx, c)
+	}
+	t.Cleanup(func() { coreRun = old })
+	_, errOut, code := runInProcess(t, "--json", "hi")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, errOut)
+	}
+	assert.Eq(t, got.TaintSticky, true)
+	assert.Eq(t, got.Exec.GuardActions, true)
+	assert.Eq(t, got.Exec.Guard != nil, true)
 }

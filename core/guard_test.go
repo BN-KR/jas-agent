@@ -15,6 +15,17 @@ type fakeGuard struct {
 	err   error
 	got   UntrustedResult
 	calls int
+
+	av          Verdict
+	aerr        error
+	gotAction   UntrustedAction
+	actionCalls int
+}
+
+func (g *fakeGuard) CheckAction(_ context.Context, a UntrustedAction) (Verdict, error) {
+	g.actionCalls++
+	g.gotAction = a
+	return g.av, g.aerr
 }
 
 func (g *fakeGuard) Check(_ context.Context, r UntrustedResult) (Verdict, error) {
@@ -111,6 +122,7 @@ func TestGuard_CheckedEvent(t *testing.T) {
 	d := ev[0].Data
 	assert.Eq(t, d["call_id"].(string), "1")
 	assert.Eq(t, d["tool"].(string), "web_fetch")
+	assert.Eq(t, d["stage"].(string), "result")
 	assert.Eq(t, d["class"].(string), "flagged")
 	assert.Eq(t, d["reason"].(string), "guard_flagged")
 	assert.Eq(t, d["scores"].(map[string]any)["addresses_agent"].(float64), 0.98)
@@ -164,6 +176,10 @@ func TestGuard_SeesRedactedText(t *testing.T) {
 
 type blockingGuard struct{ entered chan struct{} }
 
+func (g blockingGuard) CheckAction(ctx context.Context, _ UntrustedAction) (Verdict, error) {
+	return Verdict{}, ctx.Err()
+}
+
 func (g blockingGuard) Check(ctx context.Context, _ UntrustedResult) (Verdict, error) {
 	close(g.entered)
 	<-ctx.Done()
@@ -199,7 +215,7 @@ func TestGuard_NotCalledForErrorResult(t *testing.T) {
 }
 
 func TestGuard_NilScoresLogAsEmptyObject(t *testing.T) {
-	d := Verdict{Class: VerdictUnavailable}.eventData("c", "t")
+	d := Verdict{Class: VerdictUnavailable}.eventData("c", "t", "result")
 	b, err := json.Marshal(d["scores"])
 	assert.NoErr(t, err)
 	assert.Eq(t, string(b), "{}")

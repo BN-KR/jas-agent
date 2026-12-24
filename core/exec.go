@@ -34,7 +34,10 @@ type Executor struct {
 	Log    EventLog
 	Filter func(Result) Result // redaction hook; nil means identity
 	Guard  Guard               // classifies untrusted results after Filter; nil means no guard
-	Redact func(string) string // applied to each shown diff line; nil is identity
+	Redact func(string) string // applied to each shown diff line and to the guard's action input and task; nil is identity
+	// GuardActions, with Guard set, scores each guarded call that would run
+	// unasked once the session has read untrusted content.
+	GuardActions bool
 	// Touched, when set, hears about writes for session records: the resolved
 	// path after a successful write or edit, and tool "shell" with path ""
 	// after any shell call that ran (its writes can't be tracked).
@@ -68,6 +71,9 @@ type Executor struct {
 	// mid-batch; true ends the run ok with no further model request. nil
 	// means never.
 	Done func() bool
+
+	// taint is the session's untrusted-content state; its zero value is ready.
+	taint taintState
 }
 
 type slot struct {
@@ -86,6 +92,12 @@ type run struct {
 	stopErr error      // Unavailable
 	logMu   sync.Mutex // guards logErr: batch goroutines log result reviews
 	logErr  error      // first event-log failure
+
+	// Taint as of RunCalls entry: a result read by this batch never taints
+	// the calls of the same batch.
+	tainted bool
+	heads   []UntrustedHead
+	task    string
 }
 
 // Run executes calls and returns one tool_result block per call, in order.
@@ -107,6 +119,7 @@ func (e *Executor) RunWithHistory(ctx context.Context, history []providers.Messa
 // status (ok, error, denied, cancelled, ...), in call order.
 func (e *Executor) RunCalls(ctx context.Context, history []providers.Message, calls []providers.ContentBlock) ([]providers.ContentBlock, []string, error) {
 	r := &run{e: e, history: history}
+	r.tainted, r.heads, r.task = e.taintSnapshot()
 	var batch []*slot
 	flush := func() {
 		r.runBatch(ctx, batch)
@@ -229,8 +242,10 @@ func (r *run) cancelRest(rest []providers.ContentBlock) {
 	}
 }
 
-// runBatch runs the unsettled slots in parallel, then logs results in call order.
+// runBatch scores the batch's eligible calls, then runs the unsettled slots in
+// parallel and logs results in call order.
 func (r *run) runBatch(ctx context.Context, batch []*slot) {
+	r.checkActions(ctx, batch)
 	var wg sync.WaitGroup
 	for _, s := range batch {
 		if s.settled {
@@ -248,6 +263,23 @@ func (r *run) runBatch(ctx context.Context, batch []*slot) {
 	for _, s := range batch {
 		r.emitResult(s)
 	}
+}
+
+// checkActions scores the batch's eligible calls; every check ends before
+// any call of the batch starts.
+func (r *run) checkActions(ctx context.Context, batch []*slot) {
+	var wg sync.WaitGroup
+	for _, s := range batch {
+		if s.settled || !r.actionEligible(s) {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r.checkAction(ctx, s)
+		}()
+	}
+	wg.Wait()
 }
 
 // AlwaysAsker is a tool some of whose calls are put to the user at every
@@ -331,6 +363,11 @@ func (r *run) runMutating(ctx context.Context, s *slot) {
 	default: // Unavailable or anything unrecognised: stop the turn
 		r.stopErr = &ExitError{Code: ExitApprovalNeeded, Reason: "approval needed but no terminal is available"}
 		s.settle(Result{Output: cancelledOutput, IsError: true}, statusCancelled)
+		r.emitResult(s)
+		return
+	}
+	// Only an unasked call is scored: a prompted one already had a human.
+	if d == AutoGranted && r.actionEligible(s) && !r.checkAction(ctx, s) {
 		r.emitResult(s)
 		return
 	}

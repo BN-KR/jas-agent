@@ -49,11 +49,30 @@ type Verdict struct {
 	Usage     GuardUsage
 }
 
-// Guard classifies untrusted results before a human or the model sees them.
+// UntrustedHead is the start of untrusted text the session read.
+type UntrustedHead struct {
+	Source, Host string
+	Text         string // already redacted
+}
+
+// UntrustedAction is a proposed tool call made after the session read
+// untrusted text.
+type UntrustedAction struct {
+	Tool    string
+	Args    string // redacted rendering of the call's arguments
+	Task    string // redacted: current prompt plus steering since it
+	Heads   []UntrustedHead
+	Verdict *Verdict // nil until checked
+}
+
+// Guard classifies untrusted results, and calls proposed after reading them,
+// before a human or the model acts on them.
 type Guard interface {
 	// Check returns a non-nil error only when ctx is done; every other
 	// failure is a VerdictUnavailable verdict.
 	Check(ctx context.Context, r UntrustedResult) (Verdict, error)
+	// CheckAction has the same contract as Check.
+	CheckAction(ctx context.Context, a UntrustedAction) (Verdict, error)
 }
 
 func (c VerdictClass) reason() string {
@@ -68,13 +87,20 @@ func (c VerdictClass) reason() string {
 	return ReasonGuardUnavailable
 }
 
-func (v Verdict) eventData(callID, tool string) map[string]any {
+// Stages of a guard check: the untrusted result itself, or a call proposed
+// after reading one.
+const (
+	stageResult = "result"
+	stageAction = "action"
+)
+
+func (v Verdict) eventData(callID, tool, stage string) map[string]any {
 	scores := v.Scores
 	if scores == nil {
 		scores = map[string]float64{}
 	}
 	d := map[string]any{
-		"call_id": callID, "tool": tool, "class": string(v.Class), "reason": v.Class.reason(),
+		"call_id": callID, "tool": tool, "stage": stage, "class": string(v.Class), "reason": v.Class.reason(),
 		"scores": scores, "guard_model": v.Model, "source": v.Source, "usage": v.Usage,
 	}
 	if v.Truncated {

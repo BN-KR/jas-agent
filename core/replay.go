@@ -57,6 +57,13 @@ type ReplayState struct {
 	// synthesized stopped task_finished per task that was still running
 	// when the chat ended, so a resume can reprint the transcript lines.
 	TaskEvents []TaskEvent
+	// Tainted and TaintHeads are the untrusted-content state at the end of
+	// the log: ResumeSession restores them so an injected action cannot run
+	// unscored after a resume.
+	Tainted    bool
+	TaintHeads []UntrustedHead
+
+	pendingTaint bool // a tainted delivery the next prompt must not clear
 }
 
 // InterruptedCall is a tool call that never logged a result. Status is
@@ -115,6 +122,9 @@ type replayLine struct {
 	InTokens   int    `json:"in_tokens"`
 	OutTokens  int    `json:"out_tokens"`
 	Via        string `json:"via"`
+	Tainted    bool   `json:"tainted"`
+	Steer      bool   `json:"steer"`
+	Vouched    *bool  `json:"vouched"` // absent: a typed prompt (logs before #513 too)
 }
 
 // Replay rebuilds the conversation from a session file. It fails when the
@@ -251,6 +261,7 @@ func (r *replayer) apply(line int, ev replayLine) {
 		r.st.Title = ev.Title
 	case EvUserMessage:
 		r.st.PendingShell = nil // the message carried them
+		r.clearTaint(ev)
 		r.flushResults(false)
 		if n := len(r.st.Messages); n > 0 && plainUser(r.st.Messages[n-1]) {
 			// jas stopped before the model answered the previous one: the
@@ -274,6 +285,7 @@ func (r *replayer) apply(line int, ev replayLine) {
 			r.ran[ev.CallID] = true
 		}
 	case EvToolResult:
+		r.noteTaint(ev)
 		r.recordResult(ev)
 	case EvInjected, EvLoopNote:
 		if len(r.order) > 0 && ev.Text != "" {
@@ -308,9 +320,46 @@ func (r *replayer) apply(line int, ev replayLine) {
 	case EvTaskDelivered:
 		r.st.MaxTaskID = max(r.st.MaxTaskID, ev.TaskID)
 		r.st.TaskEvents = append(r.st.TaskEvents, TaskEvent{Type: EvTaskDelivered, ID: ev.TaskID, Via: ev.Via})
+		if ev.Tainted {
+			r.st.Tainted, r.st.pendingTaint = true, true // no head: the report text is not in this event
+		}
 
 		r.st.PendingTasks = slices.DeleteFunc(r.st.PendingTasks, func(p PendingTask) bool { return p.ID == ev.TaskID })
 	}
+}
+
+// noteTaint records an untrusted tool result. Only an ok result counts: a
+// denied or failed call never put page text in front of the model.
+func (r *replayer) noteTaint(ev replayLine) {
+	if ev.Status != statusOK {
+		return
+	}
+	h, ok := parseUntrustedOutput(ev.Output)
+	if !ok {
+		return
+	}
+	r.st.Tainted = true
+	r.st.TaintHeads = append(r.st.TaintHeads, h)
+	if n := len(r.st.TaintHeads); n > maxTaintHeads {
+		r.st.TaintHeads = slices.Clone(r.st.TaintHeads[n-maxTaintHeads:])
+	}
+}
+
+// clearTaint mirrors the live rule: a human prompt in the chat vouches for
+// nothing read before it clears taint; a steer, an unvouched message
+// ("vouched": false) and a run log never clear (nobody vouched). The opening
+// kind is the current one, so a run log the chat reopened clears from its
+// session_resumed onward.
+func (r *replayer) clearTaint(ev replayLine) {
+	if ev.Steer {
+		return
+	}
+	if r.st.Kind == "run" || (ev.Vouched != nil && !*ev.Vouched) {
+		r.st.pendingTaint = false // the delivery rode this message; Tainted is already set
+		return
+	}
+	r.st.Tainted, r.st.TaintHeads = r.st.pendingTaint, nil
+	r.st.pendingTaint = false
 }
 
 // compact replaces the history before first_kept_id with the summary, as the

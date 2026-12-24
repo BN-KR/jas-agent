@@ -83,7 +83,7 @@ func (t taskShell) Call(_ context.Context, p core.ExecPolicy, args json.RawMessa
 
 type taskResearch struct{ m *Manager }
 
-func (taskResearch) Name() string { return "task_research" }
+func (taskResearch) Name() string { return core.TaskResearchTool }
 func (taskResearch) Description() string {
 	return "Start a background researcher on a self-contained question that would take many reads to answer. The researcher is read-only: it cannot edit files. Its report is sent to you automatically when it ends: do not poll task_status."
 }
@@ -197,6 +197,9 @@ func (t taskOutput) Call(_ context.Context, p core.ExecPolicy, args json.RawMess
 	out, err := t.m.Output(*a.ID, offset, limit)
 	if err != nil {
 		return taskErr(*a.ID, err)
+	}
+	if t.m.Taint != nil && t.m.researcherTainted(*a.ID) {
+		t.m.Taint(core.UntrustedHead{Source: ReportSource, Text: out})
 	}
 	// A slice can cut a rune in half; keep the text valid UTF-8 like shell does.
 	return core.Result{Output: strings.ToValidUTF8(out, "�")}, nil

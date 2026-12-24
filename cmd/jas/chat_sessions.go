@@ -184,9 +184,10 @@ func (b *chatBackend) configProv(prov providers.Provider, provName, baseURL, mod
 		Reg:    core.NewRegistry(toolset...),
 		Policy: policy, Gate: gate, Log: log, Filter: e.red.Filter, Redact: e.red.Redact,
 		WriteGuard: b.checkMemoryWrite, WritePrecheck: b.precheckMemoryWrite,
-		Guard: e.sessionGuard(),
+		Guard: e.sessionGuard(), GuardActions: e.guardActionsOn(),
 	}
 	e.wireScenario(exec, log)
+	tk.Taint = exec.TaintDelivered
 	meta := e.sessionMeta(model)
 	meta["provider"], meta["base_url"], meta["api"] = provName, baseURL, b.e.layers.Merged().ProviderAPI(provName)
 	if sc := e.scenarioMeta(); sc != nil {

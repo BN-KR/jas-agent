@@ -52,6 +52,7 @@ type RunConfig struct {
 	Compact         *CompactConfig // nil = compaction off (the jas run default)
 	WrapUp          bool           // ask for a final answer at the turn or token cap
 	LoopStop        bool           // note, then stop, a repeated call or denial streak
+	TaintSticky     bool           // see SessionConfig.TaintSticky
 	// Timeout is the run's wall-clock cap, the same duration the caller
 	// applies to ctx. With WrapUp, the session holds back a reserve of it
 	// and sends the wrap-up request once the time left drops below that
@@ -92,7 +93,7 @@ type Summary struct {
 func Run(ctx context.Context, c RunConfig) (Summary, error) {
 	sc := SessionConfig{
 		Provider: c.Provider, Model: c.Model, System: c.System, Exec: c.Exec,
-		Log: c.Log, UI: c.UI, MaxTurns: c.MaxTurns, Budget: c.Budget, Meta: c.SessionMeta, MaxOutput: c.MaxOutput, ReasoningEffort: c.ReasoningEffort, Tokens: c.Tokens, Compact: c.Compact, WrapUp: c.WrapUp, Timeout: c.Timeout, LoopStop: c.LoopStop,
+		Log: c.Log, UI: c.UI, MaxTurns: c.MaxTurns, Budget: c.Budget, Meta: c.SessionMeta, MaxOutput: c.MaxOutput, ReasoningEffort: c.ReasoningEffort, Tokens: c.Tokens, Compact: c.Compact, WrapUp: c.WrapUp, Timeout: c.Timeout, LoopStop: c.LoopStop, TaintSticky: c.TaintSticky,
 	}
 	var sess *Session
 	var err error
@@ -145,7 +146,7 @@ func (s *Session) checkRounds(ctx context.Context, c RunConfig, final string) (e
 		return s.stopWith(endTurnCap, ExitTurnCap, s.turnCapReason()), false, nil
 	}
 	s.c.MaxTurns = left
-	res, err := s.Send(ctx, r1.Fix)
+	res, err := s.SendPrompt(ctx, Prompt{Text: r1.Fix, Unvouched: true})
 	end = outcome{status: res.Status, code: res.Code, reason: res.Reason, final: res.Final}
 	if res.Code != ExitOK || err != nil {
 		return end, true, err

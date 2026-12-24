@@ -23,15 +23,16 @@ const (
 	maxOutputErrors = 20
 )
 
-// outputSpec is the compiled --output-schema and the optional -o target.
+// outputSpec is the compiled --output-schema and the optional -o target. With
+// -o alone, schema is nil and the file receives the plain final message.
 type outputSpec struct {
 	schema *jsonschema.Schema
 	text   string // schema file text, for the system prompt
 	hash   string // sha256 hex of the file bytes
 	out    string // -o path, "" when none
 
-	// pending is the last passing round's file content; the composed check
-	// writes it only when every check of that round passed.
+	// pending is the latest round's file content; the composed check writes
+	// it only when every check of that round passed.
 	pending []byte
 }
 
@@ -39,10 +40,13 @@ type outputSpec struct {
 // failure is a usage error. It returns nil when neither flag is set.
 func loadOutputSpec(schemaPath, outPath string) (*outputSpec, error) {
 	if schemaPath == "" {
-		if outPath != "" {
-			return nil, usageErr("-o requires --output-schema")
+		if outPath == "" {
+			return nil, nil
 		}
-		return nil, nil
+		if err := checkOutputDir(outPath); err != nil {
+			return nil, err
+		}
+		return &outputSpec{out: outPath}, nil
 	}
 	data, err := os.ReadFile(schemaPath)
 	if err != nil {
@@ -56,20 +60,31 @@ func loadOutputSpec(schemaPath, outPath string) (*outputSpec, error) {
 		return nil, usageErr("--output-schema %s: %v", schemaPath, err)
 	}
 	if outPath != "" {
-		fi, err := os.Stat(filepath.Dir(outPath))
-		if err != nil {
-			return nil, usageErr("-o %s: %v", outPath, err)
-		}
-		if !fi.IsDir() {
-			return nil, usageErr("-o %s: %s is not a directory", outPath, filepath.Dir(outPath))
+		if err := checkOutputDir(outPath); err != nil {
+			return nil, err
 		}
 	}
 	sum := sha256.Sum256(data)
 	return &outputSpec{schema: schema, text: string(data), hash: hex.EncodeToString(sum[:]), out: outPath}, nil
 }
 
-// systemNote is the system-prompt section that tells the model the answer shape.
+func checkOutputDir(outPath string) error {
+	fi, err := os.Stat(filepath.Dir(outPath))
+	if err != nil {
+		return usageErr("-o %s: %v", outPath, err)
+	}
+	if !fi.IsDir() {
+		return usageErr("-o %s: %s is not a directory", outPath, filepath.Dir(outPath))
+	}
+	return nil
+}
+
+// systemNote is the system-prompt section that tells the model the answer
+// shape; without a schema there is none.
 func (o *outputSpec) systemNote() string {
+	if o.schema == nil {
+		return ""
+	}
 	return "Your final reply must be a single JSON value that matches the JSON Schema below, " +
 		"with no prose before or after it.\n\n" + o.text
 }
@@ -205,6 +220,16 @@ func outputCheckHook(o *outputSpec, log core.EventLog, redact func(string) strin
 	}
 }
 
+// plainOutputHook stands in for the schema check under -o alone: it never
+// fails, it only stashes the round's reply so composeChecks writes it once
+// every other check passed.
+func plainOutputHook(o *outputSpec, redact func(string) string) func(context.Context, int, string) core.CheckOutcome {
+	return func(_ context.Context, _ int, final string) core.CheckOutcome {
+		o.pending = []byte(redact(strings.TrimSpace(final)) + "\n")
+		return core.CheckOutcome{}
+	}
+}
+
 func plural(n int) string {
 	if n == 1 {
 		return "error"
@@ -272,11 +297,11 @@ func (o *outputSpec) writePending() error {
 	return nil
 }
 
-// composeChecks joins the scenario check and the schema check into one
-// RunConfig.Check: one fix message and one exit-6 reason for both. The -o
-// file is written only when every check of the round passed, so a scenario
-// failure never leaves output beside a failing run. Without a scenario check
-// the schema check is wrapped alone, for the write.
+// composeChecks joins the scenario check and the output check (schema or
+// plain) into one RunConfig.Check: one fix message and one exit-6 reason for
+// both. The -o file is written only when every check of the round passed, so
+// a scenario failure never leaves output beside a failing run. Without a
+// scenario check the output check is wrapped alone, for the write.
 func composeChecks(scenario, output func(context.Context, int, string) core.CheckOutcome, o *outputSpec, scenarioCmd string, redact func(string) string) func(context.Context, int, string) core.CheckOutcome {
 	if output == nil {
 		return scenario
@@ -306,7 +331,7 @@ func composeChecks(scenario, output func(context.Context, int, string) core.Chec
 			failed = true
 			fixes = append(fixes, r.Fix)
 			reasons = append(reasons, r.Reason)
-		} else if failed {
+		} else if failed && o.schema != nil {
 			// The fix round's reply is validated again, and the scenario fix
 			// message alone invites a prose answer that would fail it.
 			fixes = append(fixes, outputReminder)

@@ -33,24 +33,33 @@ type node struct {
 	hasConst bool
 	constVal any
 
-	props    []prop
-	required []string
-	addl     *node
-	minProps *int
-	maxProps *int
+	props         []prop
+	patternProps  []patternProp
+	propertyNames *node
+	required      []string
+	dependentReq  []dependency
+	addl          *node
+	minProps      *int
+	maxProps      *int
 
 	allOf, anyOf, oneOf []*node
 	not                 *node
 	ref                 *node
 
-	items    *node
-	minItems *int
-	maxItems *int
-	unique   bool
+	ifNode, thenNode, elseNode *node
+
+	prefixItems []*node
+	items       *node
+	minItems    *int
+	maxItems    *int
+	unique      bool
 
 	minLen  *int
 	maxLen  *int
 	pattern *regexp.Regexp
+
+	format      string
+	formatCheck func(string) bool
 
 	min, max, exMin, exMax, multipleOf *big.Rat
 }
@@ -58,6 +67,16 @@ type node struct {
 type prop struct {
 	name string
 	node *node
+}
+
+type patternProp struct {
+	re   *regexp.Regexp
+	node *node
+}
+
+type dependency struct {
+	name     string
+	required []string
 }
 
 var annotations = map[string]bool{
@@ -148,6 +167,15 @@ func (c *compiler) compileObject(m map[string]any, ptr string, isRoot bool) (*no
 			return nil, err
 		}
 	}
+	// 2020-12 makes then/else without if a no-op; jas rejects them so a
+	// schema never validates less than it says.
+	if n.ifNode == nil {
+		for _, kw := range []string{"then", "else"} {
+			if _, ok := m[kw]; ok {
+				return nil, compileErr(ptr, "%q requires \"if\"", kw)
+			}
+		}
+	}
 	return n, nil
 }
 
@@ -200,7 +228,17 @@ func init() {
 			n.maxItems, err = count(raw, ptr, "maxItems")
 			return
 		},
-		"uniqueItems": compileUnique,
+		"prefixItems": func(c *compiler, n *node, raw any, ptr string) (err error) {
+			n.prefixItems, err = c.compileList(raw, ptr, "prefixItems")
+			return
+		},
+		"uniqueItems":       compileUnique,
+		"patternProperties": compilePatternProperties,
+		"propertyNames": func(c *compiler, n *node, raw any, ptr string) (err error) {
+			n.propertyNames, err = c.compileNode(raw, childPtr(ptr, "propertyNames"), false)
+			return
+		},
+		"dependentRequired": compileDependentRequired,
 		"minLength": func(c *compiler, n *node, raw any, ptr string) (err error) {
 			n.minLen, err = count(raw, ptr, "minLength")
 			return
@@ -210,6 +248,7 @@ func init() {
 			return
 		},
 		"pattern": compilePattern,
+		"format":  compileFormat,
 		"minimum": func(c *compiler, n *node, raw any, ptr string) (err error) {
 			n.min, err = number(raw, ptr, "minimum")
 			return
@@ -241,6 +280,18 @@ func init() {
 		},
 		"not": func(c *compiler, n *node, raw any, ptr string) (err error) {
 			n.not, err = c.compileNode(raw, childPtr(ptr, "not"), false)
+			return
+		},
+		"if": func(c *compiler, n *node, raw any, ptr string) (err error) {
+			n.ifNode, err = c.compileNode(raw, childPtr(ptr, "if"), false)
+			return
+		},
+		"then": func(c *compiler, n *node, raw any, ptr string) (err error) {
+			n.thenNode, err = c.compileNode(raw, childPtr(ptr, "then"), false)
+			return
+		},
+		"else": func(c *compiler, n *node, raw any, ptr string) (err error) {
+			n.elseNode, err = c.compileNode(raw, childPtr(ptr, "else"), false)
 			return
 		},
 		"$ref":        compileRef,
@@ -297,17 +348,58 @@ func compileProperties(c *compiler, n *node, raw any, ptr string) error {
 	return nil
 }
 
-func compileRequired(c *compiler, n *node, raw any, ptr string) error {
+func compileRequired(c *compiler, n *node, raw any, ptr string) (err error) {
+	n.required, err = stringList(raw, ptr, `"required"`)
+	return
+}
+
+func stringList(raw any, ptr, what string) ([]string, error) {
 	list, ok := raw.([]any)
 	if !ok {
-		return compileErr(ptr, `"required" must be an array of strings`)
+		return nil, compileErr(ptr, "%s must be an array of strings", what)
 	}
+	out := make([]string, 0, len(list))
 	for _, e := range list {
 		s, ok := e.(string)
 		if !ok {
-			return compileErr(ptr, `"required" must be an array of strings`)
+			return nil, compileErr(ptr, "%s must be an array of strings", what)
 		}
-		n.required = append(n.required, s)
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func compilePatternProperties(c *compiler, n *node, raw any, ptr string) error {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return compileErr(ptr, `"patternProperties" must be an object`)
+	}
+	base := childPtr(ptr, "patternProperties")
+	for _, src := range sortedKeys(m) {
+		re, err := regexp.Compile(src)
+		if err != nil {
+			return compileErr(ptr, "invalid patternProperties pattern (jas uses Go RE2 syntax): %v", err)
+		}
+		sub, err := c.compileNode(m[src], childPtr(base, src), false)
+		if err != nil {
+			return err
+		}
+		n.patternProps = append(n.patternProps, patternProp{re, sub})
+	}
+	return nil
+}
+
+func compileDependentRequired(c *compiler, n *node, raw any, ptr string) error {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return compileErr(ptr, `"dependentRequired" must be an object`)
+	}
+	for _, name := range sortedKeys(m) {
+		req, err := stringList(m[name], ptr, fmt.Sprintf("dependentRequired %q", name))
+		if err != nil {
+			return err
+		}
+		n.dependentReq = append(n.dependentReq, dependency{name, req})
 	}
 	return nil
 }
@@ -482,8 +574,10 @@ func (n *node) sameInstanceEdges() []*node {
 	if n.ref != nil {
 		out = append(out, n.ref)
 	}
-	if n.not != nil {
-		out = append(out, n.not)
+	for _, sub := range []*node{n.not, n.ifNode, n.thenNode, n.elseNode} {
+		if sub != nil {
+			out = append(out, sub)
+		}
 	}
 	out = append(out, n.allOf...)
 	out = append(out, n.anyOf...)

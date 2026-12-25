@@ -132,7 +132,7 @@ overrides in `<root>/.jas/config.local.json`:
 ```sh
 jas auth add openrouter                            # key -> ~/.jas/auth.json (0600), no echo
 jas auth add openrouter --env OPENROUTER_API_KEY   # store a reference, not the key
-jas config set base_url https://openrouter.ai/api/v1
+jas config set provider openrouter
 jas config set model z-ai/glm-5.3
 jas config list                                    # effective values + where each came from
 ```

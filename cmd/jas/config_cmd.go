@@ -78,10 +78,11 @@ func configCmd(args []string) error {
 		}
 		return configGet(eff, scope, rest[0], false)
 	case "list":
-		if len(rest) != 0 || scope != "" {
-			return usageErr("usage: jas config list")
+		all := len(rest) == 1 && rest[0] == "--all"
+		if (len(rest) != 0 && !all) || scope != "" {
+			return usageErr("usage: jas config list [--all]")
 		}
-		configList(eff)
+		configList(eff, all)
 		if layers.HasProject() {
 			fmt.Println("# project and local config apply only when the project is trusted")
 		}
@@ -224,10 +225,22 @@ func configGet(layers settings.Layers, scope settings.Scope, key string, scoped 
 	return fmt.Errorf("%s is not set", key)
 }
 
-func configList(layers settings.Layers) {
+// configList prints the basic keys, then every other key whose value comes
+// from somewhere other than the built-in default, grouped; all prints every
+// key in Keys order, unchanged from before the tiers.
+func configList(layers settings.Layers, all bool) {
 	eff := settings.Resolve(nil, os.Getenv, layers)
-	for _, k := range settings.Keys {
+	keys := settings.Keys
+	if !all {
+		keys = settings.KeysBasicFirst()
+	}
+	hidden := 0
+	for _, k := range keys {
 		v := eff[k.Name]
+		if !all && !k.Basic && (v.Raw == "" || v.Source == settings.SourceDefault) {
+			hidden++
+			continue
+		}
 		if v.Raw == "" {
 			fmt.Printf("%s  (not set)\n", k.Name)
 			continue
@@ -255,6 +268,9 @@ func configList(layers settings.Layers) {
 			continue
 		}
 		fmt.Printf("%s  %s  (%s)\n", k, v.Raw, v.Source)
+	}
+	if hidden > 0 {
+		fmt.Printf("… %d more at their defaults: jas config list --all\n", hidden)
 	}
 }
 

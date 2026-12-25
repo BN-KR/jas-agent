@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -47,23 +48,66 @@ func (m *Model) cmdSettings(arg string) tea.Cmd {
 	return m.applySetting(scope, rest[0], rest[1])
 }
 
-// openSettingsPicker shows every effective setting; choosing a closed-set key
-// opens a value picker, choosing a free-text key prefills /settings <key>.
+// advancedSettingsValue is the advanced row's value; the NUL byte keeps it
+// from colliding with a setting name.
+const advancedSettingsValue = "\x00advanced"
+
+// openSettingsPicker shows the basic settings and one row that opens the
+// rest; typing filters across every setting. Choosing a closed-set key opens
+// a value picker, choosing a free-text key prefills /settings <key>.
 func (m *Model) openSettingsPicker() {
-	lines := m.b.ListSettings()
-	items := make([]pickItem, len(lines))
-	for i, l := range lines {
-		desc := fmt.Sprintf("%s (%s)", l.Value, l.Source)
-		if len(l.Options) > 0 {
-			desc += " · " + strings.Join(l.Options, "|")
+	var items, advanced []pickItem
+	var groups []string
+	for _, l := range m.b.ListSettings() {
+		it := pickItem{label: l.Key, value: l.Key, desc: settingDesc(l), hint: l.Summary}
+		if l.Basic {
+			if l.Key == "profile" {
+				it.desc += " (change with /profile)"
+			}
+			items = append(items, it)
+			continue
 		}
-		items[i] = pickItem{label: l.Key, value: l.Key, desc: desc}
+		if !slices.Contains(groups, l.Group) {
+			groups = append(groups, l.Group)
+		}
+		it.filterOnly = true
+		advanced = append(advanced, it)
 	}
-	m.openPicker("settings", items, m.onSettingKey)
+	if len(advanced) > 0 {
+		items = append(items, pickItem{label: "advanced", value: advancedSettingsValue,
+			desc: fmt.Sprintf("%d more: %s", len(advanced), strings.Join(groups, " · "))})
+	}
+	m.openPicker("settings", append(items, advanced...), m.onSettingKey)
+}
+
+// openAdvancedSettingsPicker lists every non-basic setting, grouped.
+func (m *Model) openAdvancedSettingsPicker() {
+	var items []pickItem
+	for _, l := range m.b.ListSettings() {
+		if !l.Basic {
+			items = append(items, pickItem{label: l.Key, value: l.Key, desc: l.Group + " · " + settingDesc(l), hint: l.Summary})
+		}
+	}
+	m.openPicker("settings · advanced", items, m.onSettingKey)
+}
+
+func settingDesc(l SettingLine) string {
+	desc := fmt.Sprintf("%s (%s)", l.Value, l.Source)
+	if len(l.Options) > 0 {
+		desc += " · " + strings.Join(l.Options, "|")
+	}
+	return desc
 }
 
 // onSettingKey handles a choice from the settings key picker.
 func (m *Model) onSettingKey(key string) tea.Cmd {
+	switch key {
+	case advancedSettingsValue:
+		m.openAdvancedSettingsPicker()
+		return nil
+	case "profile":
+		return m.cmdProfile("")
+	}
 	line := m.settingLine(key)
 	if len(line.Options) == 0 {
 		m.input.SetValue("/settings " + key + " ")
@@ -113,9 +157,9 @@ func (m *Model) applySetting(scope, key, value string) tea.Cmd {
 }
 
 // applyLive applies a setting's effective value to the running chat. approve,
-// model and hints change now, and scenario_check is read at each
-// turn end; every other key is read when a session starts, so it waits for
-// /new and the notice says so.
+// model and hints change now, scenario_check is read at each turn end and
+// auto_continue_tasks at each task delivery; every other key is read when a
+// session starts, so it waits for /new and the notice says so.
 func (m *Model) applyLive(key, value string) tea.Cmd {
 	switch key {
 	case "approve":
@@ -133,8 +177,7 @@ func (m *Model) applyLive(key, value string) tea.Cmd {
 		return m.setModel(value)
 	case "hints":
 		m.o.Hints = value == "true"
-	case "scenario_check":
-		// read at every turn end
+	case "scenario_check", "auto_continue_tasks":
 	default:
 		return m.notice(key + " takes effect on /new")
 	}

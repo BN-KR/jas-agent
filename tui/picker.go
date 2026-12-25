@@ -13,7 +13,11 @@ const pickerRows = 10 // most rows a picker shows at once
 
 // pickItem is one picker entry: label is shown and filtered on, value is
 // what choosing it returns, and desc is an optional dim note after the label.
-type pickItem struct{ label, value, desc string }
+type pickItem struct {
+	label, value, desc string
+	hint               string // shown under the rows while highlighted; desc stays on the row
+	filterOnly         bool   // shown only while the filter is non-empty
+}
 
 // picker is a filterable list shown in place of the input box. Typing filters
 // by case-insensitive substring, labels starting with the filter first; Up
@@ -43,6 +47,9 @@ func (p *picker) visible() []pickItem {
 	f := strings.ToLower(p.filter)
 	var prefix, inner []pickItem
 	for _, it := range p.items {
+		if it.filterOnly && f == "" {
+			continue
+		}
 		switch l := strings.ToLower(it.label); {
 		case strings.HasPrefix(l, f):
 			prefix = append(prefix, it)
@@ -122,8 +129,12 @@ func (p *picker) rows(width int) string {
 	if f := pickerFooter(start, len(vis)-min(start+pickerRows, len(vis))); f != "" {
 		lines = append(lines, dimStyle.Render(f))
 	}
-	if p.hint && p.cursor < len(vis) && vis[p.cursor].desc != "" {
-		lines = append(lines, dimStyle.Render("  "+vis[p.cursor].desc))
+	if p.cursor < len(vis) {
+		if h := vis[p.cursor].hint; h != "" {
+			lines = append(lines, dimStyle.Render("  "+h))
+		} else if p.hint && vis[p.cursor].desc != "" {
+			lines = append(lines, dimStyle.Render("  "+vis[p.cursor].desc))
+		}
 	}
 	return strings.Join(lines, "\n")
 }

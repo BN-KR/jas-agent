@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -13,6 +14,7 @@ import (
 	"github.com/jasonli0226/jas-agent/internal/assert"
 	"github.com/jasonli0226/jas-agent/internal/testutil"
 	"github.com/jasonli0226/jas-agent/providers/fake"
+	"github.com/jasonli0226/jas-agent/settings"
 )
 
 func TestCLI_MaxTurnsFromStoredConfig(t *testing.T) {
@@ -32,7 +34,7 @@ func TestCLI_ConfigListShowsSources(t *testing.T) {
 	env := []string{"JAS_HOME=" + home, "JAS_APPROVE=shell"}
 	_, _, code := runJas(t, env, "config", "set", "model", "x")
 	assert.Eq(t, code, 0)
-	out, _, code := runJas(t, env, "config", "list")
+	out, _, code := runJas(t, env, "config", "list", "--all")
 	assert.Eq(t, code, 0)
 	assert.Contains(t, out, "approve  shell  (env JAS_APPROVE)")
 	assert.Contains(t, out, "model  x  (global config)")
@@ -163,6 +165,62 @@ func TestCLI_AuthAddWarnsOnUnknownProvider(t *testing.T) {
 		assert.Eq(t, code, 0)
 		assert.NotContains(t, errOut, "warning")
 	}
+}
+
+// listFixture is a jas home whose global config sets a basic key, an advanced
+// key, and an advanced key to its own default value.
+func listFixture(t *testing.T) (proj string, env []string) {
+	proj, home := t.TempDir(), t.TempDir()
+	writeJSON(t, filepath.Join(home, "config.json"), `{"provider":"openrouter","max_turns":"80","elide_at":"0.6"}`)
+	return proj, []string{"JAS_HOME=" + home}
+}
+
+func TestConfig_ListShowsBasicAndChangedKeys(t *testing.T) {
+	proj, env := listFixture(t)
+	out, _, code := runJasIn(t, proj, env, "config", "list")
+	assert.Eq(t, code, 0)
+	assert.Contains(t, out, "provider  openrouter  (global config)")
+	assert.Contains(t, out, "max_turns  80  (global config)")
+	assert.Contains(t, out, "elide_at  0.6  (global config)") // set in a file, so changed
+	assert.Contains(t, out, "sandbox  off  (default)")        // basic
+	assert.NotContains(t, out, "keep_tool_results")
+	assert.NotContains(t, out, "base_url")
+	advanced := 0
+	for _, k := range settings.Keys {
+		if !k.Basic {
+			advanced++
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	assert.Eq(t, lines[len(lines)-1], fmt.Sprintf("… %d more at their defaults: jas config list --all", advanced-2))
+}
+
+// Changed advanced keys follow every basic key, grouped like the manual.
+func TestConfig_ListPutsBasicKeysFirst(t *testing.T) {
+	proj, env := listFixture(t)
+	out, _, code := runJasIn(t, proj, env, "config", "list")
+	assert.Eq(t, code, 0)
+	at := func(key string) int { return strings.Index(out, "\n"+key+"  ") }
+	assert.Eq(t, at("web_tools") < at("max_turns"), true) // basic before advanced
+	assert.Eq(t, at("max_turns") < at("elide_at"), true)  // limits group before context
+	assert.Eq(t, at("reasoning_effort") < at("max_turns"), true)
+}
+
+func TestConfig_ListAllShowsEveryKey(t *testing.T) {
+	proj, env := listFixture(t)
+	out, _, code := runJasIn(t, proj, env, "config", "list", "--all")
+	assert.Eq(t, code, 0)
+	for _, k := range settings.Keys {
+		assert.Contains(t, out, k.Name+"  ")
+	}
+	assert.NotContains(t, out, "more at their defaults")
+}
+
+func TestConfig_ListRejectsUnknownArg(t *testing.T) {
+	proj, env := listFixture(t)
+	_, errOut, code := runJasIn(t, proj, env, "config", "list", "--bogus")
+	assert.Eq(t, code, 2)
+	assert.Contains(t, errOut, "usage: jas config list [--all]")
 }
 
 func TestConfig_ListShowsProviderAPI(t *testing.T) {
@@ -301,7 +359,7 @@ func TestCLI_ConfigScopes(t *testing.T) {
 	assert.Eq(t, strings.TrimSpace(out), "shell")
 	_, _, code = runJasIn(t, repo, env, "config", "unset", "--local", "max_turns")
 	assert.Eq(t, code, 0)
-	out, _, code = runJasIn(t, repo, env, "config", "list")
+	out, _, code = runJasIn(t, repo, env, "config", "list", "--all")
 	assert.Eq(t, code, 0)
 	assert.Contains(t, out, "max_turns  50  (default)")
 	// Local overrides project.

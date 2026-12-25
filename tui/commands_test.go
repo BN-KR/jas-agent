@@ -710,8 +710,8 @@ func TestChat_ReloadListedAndInHelp(t *testing.T) {
 func TestChat_SettingsListSetUnset(t *testing.T) {
 	b := newTestBackend(t)
 	b.settings = map[string]SettingLine{
-		"model":   {Key: "model", Value: "m", Source: "global config"},
-		"approve": {Key: "approve", Value: "never", Source: "default", Options: []string{"never", "shell", "mutating"}},
+		"model":   {Key: "model", Value: "m", Source: "global config", Basic: true},
+		"approve": {Key: "approve", Value: "never", Source: "default", Options: []string{"never", "shell", "mutating"}, Basic: true},
 	}
 	c := newTestChat(t, b)
 	c.submit("/settings")
@@ -733,6 +733,76 @@ func TestChat_SettingsListSetUnset(t *testing.T) {
 	assert.Eq(t, b.setCalls[len(b.setCalls)-1], "unset local approve")
 	c.submit("/settings --global unset model")
 	assert.Eq(t, b.setCalls[len(b.setCalls)-1], "unset global model")
+}
+
+func tieredSettings() map[string]SettingLine {
+	return map[string]SettingLine{
+		"model":    {Key: "model", Value: "m", Source: "global config", Group: "model", Basic: true, Summary: "model id"},
+		"profile":  {Key: "profile", Value: "default", Source: "default", Group: "model", Basic: true, Summary: "named bundle"},
+		"elide_at": {Key: "elide_at", Value: "0.6", Source: "default", Group: "context", Summary: "fraction of the window at which old tool results are elided"},
+	}
+}
+
+// Bare /settings leads with the basic keys; advanced keys hide behind one
+// row until the user types, and that row opens them grouped.
+func TestChat_SettingsPickerTiers(t *testing.T) {
+	b := newTestBackend(t)
+	b.settings = tieredSettings()
+	c := newTestChat(t, b)
+	c.submit("/settings")
+	v := c.view()
+	assert.Contains(t, v, "model")
+	assert.Contains(t, v, "advanced")
+	assert.NotContains(t, v, "elide_at")
+	c.typeText("eli")
+	assert.Contains(t, c.view(), "elide_at")
+	c.key("esc")
+
+	c.submit("/settings")
+	c.typeText("advanced")
+	c.key("enter")
+	assert.Eq(t, c.m.picker != nil, true)
+	assert.Eq(t, c.m.picker.title, "settings · advanced")
+	assert.Contains(t, c.view(), "elide_at")
+	assert.Contains(t, c.view(), "context")
+}
+
+// Every row keeps its value and source so /settings reads at a glance; the
+// summary is shown once, for the highlighted row.
+func TestChat_SettingsPickerShowsEveryRowsValue(t *testing.T) {
+	b := newTestBackend(t)
+	b.settings = tieredSettings()
+	c := newTestChat(t, b)
+	c.submit("/settings")
+	v := c.view()
+	assert.Contains(t, v, "m (global config)")
+	assert.Contains(t, v, "default (default)") // profile, not highlighted
+	assert.Contains(t, v, "model id")          // highlighted row's summary
+	assert.NotContains(t, v, "named bundle")   // profile's summary waits for the cursor
+}
+
+func TestChat_SettingsPickerProfileOpensProfilePicker(t *testing.T) {
+	b := newTestBackend(t)
+	b.settings = tieredSettings()
+	c := newTestChat(t, b)
+	c.submit("/settings")
+	c.typeText("profile")
+	c.key("enter")
+	assert.Eq(t, c.m.picker != nil, true)
+	assert.Eq(t, c.m.picker.title, "profile")
+}
+
+// The chat reads auto_continue_tasks at each task delivery, so a change
+// applies at once and must not be announced as waiting for /new.
+func TestChat_SettingsAutoContinueAppliesLive(t *testing.T) {
+	b := newTestBackend(t)
+	b.settings = map[string]SettingLine{
+		"auto_continue_tasks": {Key: "auto_continue_tasks", Value: "ask", Source: "default", Options: []string{"ask", "auto", "never"}},
+	}
+	c := newTestChat(t, b)
+	c.submit("/settings auto_continue_tasks auto")
+	assert.Contains(t, c.printedText(), "auto_continue_tasks=auto")
+	assert.NotContains(t, c.printedText(), "takes effect on /new")
 }
 
 // /settings model switches the live session like /model, not only the
@@ -778,8 +848,8 @@ func TestChat_SettingsSessionStartKeyNamesNew(t *testing.T) {
 func TestChat_SettingsPickerEnumSet(t *testing.T) {
 	b := newTestBackend(t)
 	b.settings = map[string]SettingLine{
-		"approve": {Key: "approve", Value: "never", Source: "default", Options: []string{"never", "shell", "mutating"}},
-		"model":   {Key: "model", Value: "m", Source: "global config"},
+		"approve": {Key: "approve", Value: "never", Source: "default", Options: []string{"never", "shell", "mutating"}, Basic: true},
+		"model":   {Key: "model", Value: "m", Source: "global config", Basic: true},
 	}
 	c := newTestChat(t, b)
 	c.submit("/settings")
@@ -799,7 +869,7 @@ func TestChat_SettingsPickerEnumSet(t *testing.T) {
 func TestChat_SettingsPickerEscCancels(t *testing.T) {
 	b := newTestBackend(t)
 	b.settings = map[string]SettingLine{
-		"approve": {Key: "approve", Value: "never", Source: "default", Options: []string{"never", "shell", "mutating"}},
+		"approve": {Key: "approve", Value: "never", Source: "default", Options: []string{"never", "shell", "mutating"}, Basic: true},
 	}
 	c := newTestChat(t, b)
 	c.submit("/settings")

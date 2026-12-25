@@ -238,13 +238,13 @@ jas config set models.my-local.context_window 32768
 jas config get model                               # effective value
 jas config get --project approve                   # value stored in that layer
 jas config unset --local max_turns
-jas config list                                    # value + source of every key
+jas config list                                    # basic + changed keys, with sources (--all: every key)
 ```
 
 In chat, bare `/settings` opens a filterable picker; typed
 `/settings <key> <value>` writes to **local** by default (scope with
 `--local` / `--project` / `--in-profile` / `--global`). `approve`, `model`,
-`hints` and `scenario_check` apply to the current session; other keys take effect
+`hints`, `scenario_check` and `auto_continue_tasks` apply to the current session; other keys take effect
 on `/new`. Add `.jas/config.local.json` to `.gitignore` so personal overrides
 stay local.
 

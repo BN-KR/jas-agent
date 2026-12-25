@@ -14,7 +14,7 @@ import (
 	"github.com/jasonli0226/jas-agent/receipt"
 )
 
-const receiptUsage = "usage: jas receipt [verify] [--json] <session-id|latest|path>"
+const receiptUsage = "usage: jas receipt [verify] [--json|--md] <session-id|latest|path>"
 
 func receiptCmd(args []string, stdout io.Writer) error {
 	verify := len(args) > 0 && args[0] == "verify"
@@ -24,7 +24,8 @@ func receiptCmd(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("receipt", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	asJSON := fs.Bool("json", false, "print one JSON object")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
+	asMD := fs.Bool("md", false, "print a Markdown transcript")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 || *asMD && (*asJSON || verify) {
 		return usageErr(receiptUsage)
 	}
 	home, err := settingsHome()
@@ -52,10 +53,27 @@ func receiptCmd(args []string, stdout io.Writer) error {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 	s.Path = path
+	if *asMD {
+		return receiptMarkdown(f, path, s, stdout)
+	}
 	if *asJSON {
 		return writeReceiptJSON(stdout, s)
 	}
 	printSanitized(stdout, func(w io.Writer) { printSummary(w, s) })
+	return nil
+}
+
+func receiptMarkdown(f *os.File, path string, s receipt.Summary, stdout io.Writer) error {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	// The log was redacted when written; the built-in patterns run again
+	// because the transcript is meant to leave the machine.
+	md, err := receipt.Transcript(f, s, newRedactor().Redact)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	printSanitized(stdout, func(w io.Writer) { io.WriteString(w, md) })
 	return nil
 }
 
@@ -121,6 +139,12 @@ func printSummary(w io.Writer, s receipt.Summary) {
 	fmt.Fprintf(w, "opens: %d, turns: %d, duration: %dms\n", s.Opens, s.Turns, s.DurationMS)
 	fmt.Fprintf(w, "tokens: prompt %d, completion %d, cached %d\n", s.PromptTokens, s.CompletionTokens, s.CachedTokens)
 	fmt.Fprintf(w, "tool calls: %d%s\n", s.ToolCalls, statusCounts(s.ToolResults))
+	if tt := receipt.ToolTimeText(s.ToolTime); tt != "" {
+		fmt.Fprintf(w, "tool time: %s\n", tt)
+	}
+	if s.Elided > 0 || s.Compactions > 0 {
+		fmt.Fprintf(w, "context: elided %d, compacted %d\n", s.Elided, s.Compactions)
+	}
 	fmt.Fprintf(w, "approvals: granted %d, denied %d, unavailable %d; protect denied: %d\n",
 		s.Approvals.Granted, s.Approvals.Denied, s.Approvals.Unavailable, s.ProtectDenied)
 	for _, c := range s.Checks {

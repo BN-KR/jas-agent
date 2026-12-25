@@ -1,12 +1,12 @@
 # Providers
 
-jas talks to models through one adapter: any endpoint that speaks the
-OpenAI **Chat Completions** API with streaming (`POST <base_url>/chat/completions`,
-server-sent events, OpenAI-style `tools`). Anything that serves that API can
-be used, whether it is listed here or not. A provider's wire protocol is its
-`api` (`providers.<name>.api`): `openai-completions` (the default) or
-`anthropic-messages` (native Anthropic Messages, `POST <base_url>/v1/messages`;
-experimental, see [Anthropic Messages](#anthropic-messages-experimental)).
+jas talks to models through two wire protocols (`providers.<name>.api`):
+`openai-completions` (the default — any endpoint speaking OpenAI **Chat
+Completions** with streaming: `POST <base_url>/chat/completions`, SSE, and
+OpenAI-style `tools`) and `anthropic-messages` (native Anthropic Messages,
+`POST <base_url>/v1/messages`; experimental, see
+[Anthropic Messages](#anthropic-messages-experimental)). Anything that serves
+either API works, whether it is listed here or not.
 
 ## How a provider is chosen
 
@@ -63,9 +63,7 @@ lowered to the room left in the model's context window when the window is
 known. Endpoints that reject `max_tokens` (OpenAI o-series and gpt-5 on Chat
 Completions) need `jas config set max_output_tokens 0`, which omits it.
 
-The fixtures live in `providers/testdata/`. There is no Claude-via-OpenRouter
-fixture: the key used to record them only reaches GLM and DeepSeek models
-(others return 403), so DeepSeek stands in as the second OpenRouter upstream.
+Recorded streaming fixtures live in `providers/testdata/`.
 
 ## Recipes
 

@@ -12,8 +12,9 @@ go build ./cmd/jas
 go test -race ./...
 ```
 
-You need Go 1.27+. The project has no external dependencies beyond the Go
-standard library tooling — `go build` should just work.
+You need Go 1.27+. The binary is pure Go (`CGO_ENABLED=0`) with no external
+runtime dependencies (no Node, Python, or system libraries) — `go build` should
+just work.
 
 ## What to work on
 
@@ -61,13 +62,21 @@ standard library tooling — `go build` should just work.
 
 | Path | What it is |
 |---|---|
-| `cmd/jas/` | entry points: CLI subcommands, the chat, embedded manual |
-| `core/` | the harness loop, events, tools, approvals, redaction |
-| `providers/` | OpenAI-compatible chat-completions client |
-| `settings/` | layered config, profiles |
-| `scenario/` | `.jas/scenario.yaml`: parse, validate, the `project` tool |
-| `tui/` | the inline chat (Bubble Tea) |
-| `docs/` | documentation: `manual.md` (full reference), `design.md` + `design/` (architecture and feature designs), `event-log.md` (JSONL contract), `use-cases.md`, `providers.md`, `research/` (background notes) |
+| `cmd/jas/` | CLI entry points, subcommands, onboarding, embedded manual & built-in skills |
+| `core/` | agent loop, events, execution policy, approval ladder, redaction, compaction, exit codes |
+| `tools/` | built-in tools (`shell`, `read`, `write`, `edit`, `ls`, `grep`, opt-in `web_fetch`/`web_search`) |
+| `providers/` | provider-neutral types, OpenAI Chat Completions and experimental Anthropic Messages adapters |
+| `tui/` | inline terminal chat (Bubble Tea, no alt-screen) |
+| `settings/` | layered config, profiles, named providers, `auth.json`, model catalog |
+| `scenario/` | `.jas/scenario.yaml` parsing, validation, `project` tool, `jas bootstrap` scanner |
+| `sandbox/` | opt-in shell sandboxing (bubblewrap, Landlock, Seatbelt) |
+| `guard/` | prompt-injection classifier and review guard for untrusted web/shell content |
+| `receipt/` | session log summarization, Markdown export, and event-chain verification |
+| `jsonschema/` | stdlib JSON Schema validator behind `--output-schema` |
+| `skills/` | Agent Skills discovery and catalog |
+| `memory/`, `dream/` | per-profile/project memory store and `jas dream` consolidation |
+| `sessions/`, `tasks/` | repo-local live session records and chat background tasks |
+| `docs/` | user guides (`manual.md`, `providers.md`, `use-cases.md`), `event-log.md`, and `design/` |
 
 ## Questions
 

@@ -236,3 +236,156 @@ func readFile(t *testing.T, path string) string {
 	// Windows checkouts may convert line endings to CRLF.
 	return strings.ReplaceAll(string(b), "\r\n", "\n")
 }
+
+// TestManualSkill_ConfigRecipes fails when the skill's Config summary stops
+// naming the basic keys, stops pointing to the full list, or gains a recipe
+// that edits JSON by hand, lowers a safety setting, or runs anything but a
+// config or auth command.
+func TestManualSkill_ConfigRecipes(t *testing.T) {
+	config := section(readFile(t, filepath.Join("manual", "jas", "SKILL.md")), "## Config", "## ")
+	if config == "" {
+		t.Fatal("manual/jas/SKILL.md has no ## Config section")
+	}
+	for _, k := range basicSettingKeys {
+		if !strings.Contains(config, "`"+k+"`") {
+			t.Errorf("Config is missing basic key `%s`", k)
+		}
+	}
+	if !strings.Contains(config, "manual → Settings") {
+		t.Error("Config does not point to manual → Settings")
+	}
+	recipes := section(config, "### Configuring jas for the user", "### ")
+	if recipes == "" {
+		t.Fatal("Config has no ### Configuring jas for the user subsection")
+	}
+	for _, bad := range []string{"approve never", "sandbox off"} {
+		if strings.Contains(recipes, bad) {
+			t.Errorf("recipes lower a safety setting: %q", bad)
+		}
+	}
+	if regexp.MustCompile(`(?i)(edit|write).{0,20}config\.json`).MatchString(recipes) {
+		t.Error("recipes tell the agent to edit config.json by hand")
+	}
+	cmdRE := regexp.MustCompile("`(jas [^`]*)`")
+	n := 0
+	for _, m := range cmdRE.FindAllStringSubmatch(recipes, -1) {
+		n++
+		ok := false
+		for _, p := range []string{"jas config set", "jas config unset", "jas config get", "jas config list", "jas auth add"} {
+			ok = ok || strings.HasPrefix(m[1], p)
+		}
+		if !ok {
+			t.Errorf("recipe runs %q; use jas config or jas auth add", m[1])
+		}
+		// Without --env, jas auth add prompts for the literal key: an agent
+		// would hang on stdin or pull the secret through its own context.
+		if strings.HasPrefix(m[1], "jas auth add") && !strings.Contains(m[1], "--env") {
+			t.Errorf("recipe %q stores a literal key; use jas auth add <provider> --env NAME", m[1])
+		}
+	}
+	if n < 5 {
+		t.Errorf("found only %d recipe commands", n)
+	}
+}
+
+// basicSettingKeys are the settings a new user needs first; every other key
+// is advanced and documented in one group table.
+var basicSettingKeys = []string{"provider", "model", "approve", "sandbox", "web_tools", "reasoning_effort", "profile"}
+
+// settingGroups are the manual's group headings under "All settings", in order.
+var settingGroups = []string{"Model & provider", "Safety", "Tools & web", "Chat & memory", "Limits", "Context & compaction", "Guard settings"}
+
+var settingRowRE = regexp.MustCompile("(?m)^\\| `([\\w.<>]+)` \\|")
+
+// section returns the text after the line equal to heading, up to the next
+// line starting with stop, or "" when heading is missing.
+func section(text, heading, stop string) string {
+	i := strings.Index(text, "\n"+heading+"\n")
+	if i < 0 {
+		return ""
+	}
+	body := text[i+len(heading)+2:]
+	if j := strings.Index(body, "\n"+stop); j >= 0 {
+		body = body[:j]
+	}
+	return body
+}
+
+func settingRowKeys(text string) []string {
+	var keys []string
+	for _, m := range settingRowRE.FindAllStringSubmatch(text, -1) {
+		keys = append(keys, m[1])
+	}
+	return keys
+}
+
+// TestManual_SettingsTiers fails when the manual's Settings section stops
+// leading with exactly the basic keys, or when a key is missing from, or
+// repeated in, the grouped tables.
+func TestManual_SettingsTiers(t *testing.T) {
+	settingsText := section(readFile(t, manualPath), "## Settings", "## ")
+	if settingsText == "" {
+		t.Fatal("docs/manual.md has no ## Settings section")
+	}
+
+	start := section(settingsText, "### Start here", "### ")
+	if start == "" {
+		t.Fatal("## Settings has no ### Start here subsection")
+	}
+	got := map[string]bool{}
+	for _, k := range settingRowKeys(start) {
+		got[k] = true
+	}
+	for _, k := range basicSettingKeys {
+		if !got[k] {
+			t.Errorf("Start here is missing basic key %q", k)
+		}
+		delete(got, k)
+	}
+	for k := range got {
+		t.Errorf("Start here lists %q, which is not a basic key", k)
+	}
+
+	all := section(settingsText, "### All settings", "### ")
+	if all == "" {
+		t.Fatal("## Settings has no ### All settings subsection")
+	}
+	counts := map[string]int{}
+	for _, k := range settingRowKeys(all) {
+		counts[k]++
+	}
+	for _, k := range settings.Keys {
+		if n := counts[k.Name]; n != 1 {
+			t.Errorf("All settings lists %q %d times, want 1", k.Name, n)
+		}
+		delete(counts, k.Name)
+	}
+	for _, p := range []string{"models.<name>.context_window", "providers.<name>.base_url", "providers.<name>.api"} {
+		delete(counts, p)
+	}
+	for k := range counts {
+		t.Errorf("All settings lists unknown key %q", k)
+	}
+
+	// A group heading that repeats another heading's text takes its anchor:
+	// "#### Guard" before "## Guard" would move #guard to the settings table.
+	manual := readFile(t, manualPath)
+	for _, g := range settingGroups {
+		if n := len(regexp.MustCompile(`(?m)^#+ ` + regexp.QuoteMeta(g) + `$`).FindAllString(manual, -1)); n != 1 {
+			t.Errorf("heading %q appears %d times in docs/manual.md; group headings must be unique", g, n)
+		}
+	}
+
+	last := -1
+	for _, g := range settingGroups {
+		i := strings.Index(all, "\n#### "+g+"\n")
+		if i < 0 {
+			t.Errorf("All settings has no #### %s heading", g)
+			continue
+		}
+		if i < last {
+			t.Errorf("All settings heading #### %s is out of order", g)
+		}
+		last = i
+	}
+}

@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 476" width="920" height="476" role="img" aria-labelledby="title desc">
+  <title id="title">jas-agent architecture: one harness, two doors</title>
+  <desc id="desc">Interactive inline chat (jas) and headless CI jobs (jas run) share one Go core harness with context and policy, tools and execution, safety and guardrails, and verification, backed by model providers and a verifiable JSONL receipt.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <!-- Outer card -->
+  <rect x="1" y="1" width="918" height="474" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="32" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1.2" fill="#475569">ONE HARNESS, TWO DOORS</text>
+  <text x="888" y="34" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#64748b">Single static Go binary · shared tools, safety gates &amp; JSONL receipt</text>
+
+  <!-- Tier 1: Door 1 (Interactive Chat) -->
+  <rect x="32" y="52" width="412" height="92" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+  <rect x="48" y="66" width="84" height="20" rx="10" fill="#dbeafe"/>
+  <text x="90" y="80" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.6" fill="#1d4ed8">INTERACTIVE</text>
+  <text x="142" y="81" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="700" fill="#1e40af">jas</text>
+  <text x="176" y="81" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#0f172a">— Inline Terminal Chat</text>
+  <text x="48" y="108" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569">Streams into native terminal scrollback (no fullscreen TUI)</text>
+  <text x="48" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748b">inline diffs · steer / queue · !cmd · /bg tasks</text>
+
+  <!-- Tier 1: Door 2 (Headless / CI) -->
+  <rect x="476" y="52" width="412" height="92" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+  <rect x="492" y="66" width="94" height="20" rx="10" fill="#d1fae5"/>
+  <text x="539" y="80" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" font-weight="700" letter-spacing="0.6" fill="#047857">HEADLESS / CI</text>
+  <text x="596" y="81" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="700" fill="#065f46">jas run</text>
+  <text x="666" y="81" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#0f172a">— Scriptable Agent Jobs</text>
+  <text x="492" y="108" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569">For CI pipelines, shell scripts &amp; agent-to-agent delegation</text>
+  <text x="492" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748b">exit codes · --json · --output-schema · --read-only</text>
+
+  <!-- Arrows: Doors -> Shared Harness -->
+  <line x1="238" y1="144" x2="238" y2="176" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="682" y1="144" x2="682" y2="176" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- Tier 2: Shared Core Harness -->
+  <rect x="32" y="180" width="856" height="150" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="52" y="205" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1.0" fill="#475569">SHARED CORE HARNESS</text>
+  <text x="868" y="205" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#64748b">6 Go interfaces · cache-friendly prompt assembly &amp; chunked elision</text>
+
+  <!-- Module 1: Context & Policy -->
+  <rect x="52" y="220" width="192" height="94" rx="8" fill="#ffffff" stroke="#dbe3ec" stroke-width="1.2"/>
+  <text x="66" y="242" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">Context &amp; Policy</text>
+  <text x="66" y="263" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#475569">AGENTS.md · Skills</text>
+  <text x="66" y="281" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569">Profiles &amp; Memory</text>
+  <text x="66" y="299" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#64748b">Project trust gate</text>
+
+  <!-- Module 2: Tools & Execution -->
+  <rect x="260" y="220" width="192" height="94" rx="8" fill="#ffffff" stroke="#dbe3ec" stroke-width="1.2"/>
+  <text x="274" y="242" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">Tools &amp; Execution</text>
+  <text x="274" y="263" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569">Parallel read-only calls</text>
+  <text x="274" y="281" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569">Serialized mutations</text>
+  <text x="274" y="299" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748b">fsync before exec</text>
+
+  <!-- Module 3: Safety & Guard -->
+  <rect x="468" y="220" width="192" height="94" rx="8" fill="#ffffff" stroke="#dbe3ec" stroke-width="1.2"/>
+  <text x="482" y="242" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">Safety &amp; Guard</text>
+  <text x="482" y="263" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#475569">--approve ladder</text>
+  <text x="482" y="281" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569">Deny floor &amp; redaction</text>
+  <text x="482" y="299" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748b">--sandbox · web guard</text>
+
+  <!-- Module 4: Verification -->
+  <rect x="676" y="220" width="192" height="94" rx="8" fill="#ffffff" stroke="#dbe3ec" stroke-width="1.2"/>
+  <text x="690" y="242" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">Verification</text>
+  <text x="690" y="263" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#475569">.jas/scenario.yaml</text>
+  <text x="690" y="281" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#475569">edit_check &amp; check</text>
+  <text x="690" y="299" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748b">--output-schema repair</text>
+
+  <!-- Arrows: Shared Harness -> Providers & Receipt -->
+  <line x1="238" y1="334" x2="238" y2="362" stroke="#64748b" stroke-width="1.6" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <line x1="682" y1="330" x2="682" y2="362" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- Tier 3: Model Providers -->
+  <rect x="32" y="366" width="412" height="84" rx="10" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.5"/>
+  <text x="48" y="391" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#5b21b6">Model Providers</text>
+  <text x="48" y="413" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569">OpenAI Chat Completions · Anthropic Messages (exp.)</text>
+  <text x="48" y="433" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748b">OpenRouter · OpenAI · Ollama · vLLM · DeepSeek · Groq</text>
+
+  <!-- Tier 3: Verifiable Receipt -->
+  <rect x="476" y="366" width="412" height="84" rx="10" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5"/>
+  <text x="492" y="391" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#b45309">Verifiable Receipt</text>
+  <text x="872" y="391" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748b">events.jsonl</text>
+  <text x="492" y="413" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569">Append-only v1 JSONL event chain · secrets redacted</text>
+  <text x="492" y="433" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748b">jas receipt verify · --resume crash-safe replay</text>
+</svg>

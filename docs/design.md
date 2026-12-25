@@ -57,7 +57,47 @@ actually measure the harness are cache-hit rate, turns/task, and tokens/task.
 
 ## 3. Architecture
 
-One static Go binary (`CGO_ENABLED=0`). Packages:
+One static Go binary (`CGO_ENABLED=0`).
+
+```mermaid
+flowchart TB
+  subgraph Entry["Entry Points"]
+    CLI["cmd/jas (CLI, onboarding, subcommands)"]
+    TUI["tui (inline Bubble Tea chat)"]
+  end
+
+  subgraph Core["core (Harness Loop & Contracts)"]
+    Loop["Agent Loop + Budget / Elision / Compaction"]
+    Exec["Tool Policy + Approvals + Redaction"]
+    Log["EventLog (v1 JSONL)"]
+  end
+
+  subgraph Context["Configuration & Knowledge"]
+    Settings["settings (layered config, profiles, auth)"]
+    Skills["skills + memory / dream"]
+    Scenario["scenario (.jas/scenario.yaml, bootstrap)"]
+  end
+
+  subgraph Backends["Runtime Backends & Receipts"]
+    Providers["providers (OpenAI Chat Completions, Anthropic exp.)"]
+    Tools["tools + sandbox (bwrap, Landlock, Seatbelt) + guard"]
+    Receipt["receipt + jsonschema (--output-schema)"]
+  end
+
+  CLI --> TUI
+  CLI --> Loop
+  TUI --> Loop
+  Context --> Loop
+  Loop --> Exec
+  Loop --> Providers
+  Loop --> Log
+  Exec --> Tools
+  Exec --> Log
+  Log --> Receipt
+  Scenario --> Exec
+```
+
+Packages:
 
 | package | holds |
 |---|---|
@@ -121,6 +161,24 @@ for turn := 0; turn < maxTurns; turn++ {      // JAS_MAX_TURNS, default 50
 ```
 
 ### Tool execution policy
+
+```mermaid
+flowchart LR
+  LLM["Model Stream (SSE)"] --> Parse["Accumulate Tool Calls"]
+  Parse -->|"No tool calls"| Verify["Scenario check / --output-schema"]
+  Verify -->|"Pass"| Done["Final Answer (exit 0)"]
+  Verify -->|"Fail (1 repair round)"| LLM
+
+  Parse -->|"Read-only batch"| Par["Run in Parallel (read, ls, grep)"]
+  Parse -->|"Mutating barrier"| Gate["Approve + Guard + Sandbox"]
+  Gate -->|"Granted"| Fsync["fsync tool_started"]
+  Fsync --> Run["Execute (write, edit, shell)"]
+  Gate -->|"Denied"| Redact
+  Par --> Redact["Cap + Secret Redaction"]
+  Run --> Redact
+  Redact --> Result["Append tool_result + MaybeElide"]
+  Result --> LLM
+```
 
 Each tool declares whether it is read-only (`read`, `ls`, `grep`) or mutating
 (`write`, `edit`, `shell`). MCP tools default to **mutating** unless the MCP
@@ -501,6 +559,15 @@ the transcript, not in the event log.** How peers do it, and what jas adopts:
 | Secret proxy (harness holds keys, agent requests "use key X" blind) | OpenAI Codex cloud, pi | ✅ v2 |
 | Env scrubbing for tool subprocesses | Codex, pi | ✅ shell gets an allowlisted env (§3) |
 | Isolated sandbox FS (no dotfiles mounted) | cloud agents | ✅ opt-in `sandbox` (#436): bwrap/Landlock/Seatbelt hide `~/.ssh`, `~/.aws` and the jas home from `shell`; bubblewrap/Docker for more (#1); first-class per-task containers in v3. Git worktrees are *not* isolation — they share the user's FS and home dir |
+
+```mermaid
+flowchart TB
+  Input["Repo / Web / Tool Input"] --> Trust["Project Trust Gate (AGENTS.md, skills, scenario, project config)"]
+  Trust --> FileGate["Layer 1: Path Confinement & Hard Deny Floor (.env, ~/.ssh, ~/.aws, ~/.jas)"]
+  FileGate --> ExecGate["Layer 2: --approve Ladder, Prompt-Injection Guard & Opt-in --sandbox"]
+  ExecGate --> Redact["Layer 3: Output Redaction (exact keys, token shapes, secret assignments)"]
+  Redact --> Safe["Model Context & events.jsonl (zero raw secret values)"]
+```
 
 Concretely, four layers (defense in depth — any one failing must not leak):
 

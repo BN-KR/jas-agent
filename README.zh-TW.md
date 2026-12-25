@@ -5,7 +5,7 @@
 
 English | [简体中文](README.zh-CN.md) | 繁體中文
 
-> 本文是英文版的摘要翻譯，以[英文版](README.md)為準（基於 `e89d49e`）。
+> 本文是英文版的摘要翻譯，以[英文版](README.md)為準（基於 `7fbaa33`）。
 
 專案名為 jas-agent，安裝後的命令是 `jas`。
 
@@ -114,7 +114,7 @@ Linux 和 macOS 上執行 `sh -c`，在 Windows 上執行 `cmd /d /s /c`；在�
 ```sh
 jas auth add openrouter                            # key -> ~/.jas/auth.json (0600)，無回顯
 jas auth add openrouter --env OPENROUTER_API_KEY   # 存引用，不存 key 本身
-jas config set base_url https://openrouter.ai/api/v1
+jas config set provider openrouter
 jas config set model z-ai/glm-5.3
 jas config list                                    # 生效值 + 每個值來自哪裡
 ```

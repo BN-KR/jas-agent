@@ -9,7 +9,7 @@
 
 [English](README.md) | 简体中文 | [繁體中文](README.zh-TW.md)
 
-> 本文是英文版的摘要翻译，以[英文版](README.md)为准（基于 `6243b97`）。
+> 本文是英文版的摘要翻译，以[英文版](README.md)为准（基于 `830830d`）。
 
 *仓库名为 `jas-agent`，安装后的命令行工具是 `jas`。*
 
@@ -21,6 +21,12 @@
 
 - **内联聊天（`jas`）** — 由**你**主导时使用。回复与 diff 直接流式输出到终端自身的滚动历史（非全屏 TUI，原生滚动、复制粘贴与 tmux 照常工作）。
 - **一次性任务（`jas run`）** — 由**脚本、CI 或其他代理**调用时使用。提供稳定退出码、流式 `--json` 事件、`--output-schema` JSON 校验，以及可审计的运行回执。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg">
+  <img alt="jas-agent 架构：一套框架，两扇门" src="docs/assets/architecture-light.svg" width="100%">
+</picture>
 
 ```text
 $ jas run --trust-project --max-tokens 200000 "fix the retry backoff test in pkg/client"

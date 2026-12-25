@@ -89,9 +89,9 @@ adapter). See also #5.
 | 6 | `UI` | print / JSONL-stdout / inline chat |
 
 Provider-neutral types live in `providers/types.go`: `Message`, `ContentBlock`
-(text / tool_use / tool_result), `StreamEvent`, `Usage`. The OpenAI
-chat-completions + SSE adapter is the only backend; Anthropic-style deltas
-are handled inside that adapter (or a later one), never leaked into the loop.
+(text / tool_use / tool_result), `StreamEvent`, `Usage`. Wire adapters
+(OpenAI Chat Completions and experimental native Anthropic Messages) normalize
+provider-specific deltas inside `providers/`, never leaking them into the loop.
 The provider layer retries 429/5xx with exponential backoff and enforces an
 SSE idle timeout (no bytes for N seconds → cancel the stream).
 

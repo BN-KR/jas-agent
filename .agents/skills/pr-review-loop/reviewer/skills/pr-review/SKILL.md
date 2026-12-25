@@ -9,16 +9,17 @@ description: Use when asked to review a pull request, a branch, or a diff before
 
 1. The prompt's "Already run for you" section has the `make test` result,
    `git log`, the diff stat, the importers of each changed Go package and
-   the full diff (or a note that it was too big; then read it with
-   `git diff <base>...HEAD`, a file at a time). Do not rerun any of them.
+   the full diff (or a note that it was too big; then `read` the diff file
+   it names, using `offset` and `limit` for one file's hunks at a time).
 2. Read the linked issue or spec if the task names one, plus the repo's
    `AGENTS.md`: the review does not trust the project, so neither it nor
    the project's skills are in your prompt. Read surrounding code for every
    changed function, not just the hunk.
-3. Do not rerun the suite: `make test` already passed. Run only targeted
-   checks the change calls for: one test you want to watch (`go test -run TestX ./pkg`),
-   `GOOS=windows go vet ./...` when paths or OS code change. If the prompt
-   says `make test` did not run, run the repo's checks yourself.
+3. The run is read-only: `read`, `ls` and `grep`, no shell, so you cannot
+   run tests, builds or git. `make test` (which also vets for Windows and
+   macOS) has run. When a behavior is only provable by running something,
+   name the test or command in the finding. If the prompt says `make test`
+   did not run, say so under Checked.
 
 ## Budget
 
@@ -27,7 +28,7 @@ low, jas asks you for the review with tools off: anything you have not
 checked by then goes unchecked. Spend at most 18 turns gathering, then write
 the review:
 
-- Batch independent reads and commands into one turn (several tool calls
+- Batch independent reads and searches into one turn (several tool calls
   at once). Every turn resends the whole conversation, so one turn with
   four calls costs far less than four turns with one. For example, after
   reading the diff, read each changed file, `grep` for the callers of
@@ -62,8 +63,8 @@ the review:
    - what runs or writes: the approval ladder, `shell`, `write`, `edit`,
      the profile skills write exception;
    - secrets: redaction, `auth.json`, keys in config, env or session logs;
-   - this review itself: `review-pr.sh`'s sandbox and the
-     reviewer profile.
+   - this review itself: `review-pr.sh`'s token-free environment, the
+     reviewer's `--read-only` run and its profile.
 6. **User-facing behavior** (only when the diff touches a CLI, TUI, prompts,
    messages or docs): flag and command naming matches existing ones, error
    messages say what happened and how to fix it, exit codes and output match

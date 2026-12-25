@@ -37,8 +37,8 @@ readonly MARKER=jas-review
 readonly LOW_ISSUE="Low findings from jas reviews"
 readonly HEAD_SYNC_TRIES=12 HEAD_SYNC_DELAY=5
 readonly INSTALLER=.agents/skills/pr-review-loop/scripts/install-reviewer.sh
-# A diff over DIFF_INLINE_BYTES is left for the reviewer to read with git
-# diff, since every turn resends the prompt. jas takes the prompt as one
+# A diff over DIFF_INLINE_BYTES is left in a file for the reviewer to read,
+# since every turn resends the prompt. jas takes the prompt as one
 # argument, which Linux caps at 128 KiB and Windows, with the whole command
 # line, near 32 KB: a prompt over the cap drops the inline diff, and one
 # still over it stops the review.
@@ -123,10 +123,10 @@ git worktree add -q --detach "$work/tree" "$head"
 # - the D-Bus session bus is unreachable, so neither gh nor its git
 #   credential helper can read the token from the keyring;
 # - git has no SSH agent, no credential helpers and a dead push URL.
-# This guards against a reviewer that misuses its tools, not hostile code.
-# The reviewer's shell also runs in jas's OS sandbox (its config.json sets
-# sandbox: required), so it cannot write outside the worktree, but it can
-# still read most files the user can read. The tests run unsandboxed.
+# This keeps tokens away from the tests, not hostile code contained: they
+# can still read files the user can read. The reviewer runs with
+# --read-only (read, ls and grep; no shell, write or edit), so it cannot
+# start a process at all.
 #
 # The project is not trusted: a trusted project skill named pr-review would
 # replace the profile's, letting the PR under review rewrite its own
@@ -137,7 +137,7 @@ git worktree add -q --detach "$work/tree" "$head"
 # pushurl override reaches every git they run. Pushes to GitHub URLs are
 # rewritten to a dead path instead, since git's https transport also reads
 # ~/.netrc, which no environment variable turns off. A push to another host
-# that ~/.netrc has a login for still works: like the reviewer's sandbox,
+# that ~/.netrc has a login for still works: like the reviewer's environment,
 # this keeps GitHub tokens away from the tests, not hostile code contained.
 test_sandbox=(env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN
 	-u SSH_AUTH_SOCK DBUS_SESSION_BUS_ADDRESS=disabled: GH_CONFIG_DIR="$gh_empty"
@@ -244,20 +244,28 @@ fi
 # against its cap.
 issues=$(issue_context)
 issue_bytes=$(printf '%s' "$issues" | wc -c)
-diff_text=$(git diff "$base...$head")
-diff_bytes=$(printf '%s' "$diff_text" | wc -c)
+diff_full=$(git diff "$base...$head")
+diff_text=$diff_full
+diff_bytes=$(printf '%s' "$diff_full" | wc -c)
+# The read-only reviewer cannot run git, so a diff left out of the prompt
+# is written where its read tool reaches. The name carries the head commit,
+# which no file in that commit can know, so the PR cannot plant it.
+diff_file=.jas-review-${head:0:12}.diff
+diff_in_file() {
+	printf '%s\n' "$diff_full" >"$work/tree/$diff_file"
+	diff_text="($1; read $diff_file with read, using offset and limit for one file's hunks at a time)"
+}
 if ((diff_bytes + issue_bytes > DIFF_INLINE_BYTES)); then
-	diff_text="($((diff_bytes)) bytes, too big to include; read it with git diff $base...HEAD, a file at a time)"
+	diff_in_file "$((diff_bytes)) bytes, too big to include"
 fi
 
 callers=$(importers | grep . || echo "None: no Go package changed.")
 build_prompt() {
 	cat <<PROMPT
 Review pull request #$pr before it merges. The checkout is the PR head
-($head); the base is $base (diff with: git diff $base...HEAD).
-Work only in this checkout: use relative paths and never cd out of it.
-Any other checkout of this repository is not the PR head, so tests or
-probes run there check the wrong code.
+($head); the base is $base. The run is read-only: read, ls and grep,
+no shell. Use relative paths: any other checkout of this repository is
+not the PR head.
 
 ### PR: $(jq -r '.title // ""' <<<"$pr_json")
 
@@ -281,7 +289,7 @@ Changed Go packages and their importers:
 
 $callers
 
-Diff (git diff $base...HEAD):
+Diff ($base...HEAD):
 
 $diff_text
 PROMPT
@@ -291,7 +299,7 @@ reformat_max=$REFORMAT_MAX
 case $(uname -s) in MINGW* | MSYS* | CYGWIN*) prompt_max=$WINDOWS_PROMPT_MAX_BYTES reformat_max=$WINDOWS_REFORMAT_MAX ;; esac
 prompt=$(build_prompt)
 if (($(printf '%s' "$prompt" | wc -c) > prompt_max)); then
-	diff_text="(left out: the prompt would pass the argument limit; read it with git diff $base...HEAD, a file at a time)"
+	diff_in_file "left out: the prompt would pass the argument limit"
 	prompt=$(build_prompt)
 fi
 prompt_bytes=$(printf '%s' "$prompt" | wc -c)
@@ -302,7 +310,7 @@ fi
 
 set +e
 (cd "$work/tree" && "${sandbox[@]}" \
-	jas run --profile "$PROFILE" \
+	jas run --profile "$PROFILE" --read-only \
 	--max-tokens "$MAX_TOKENS" --max-turns "$MAX_TURNS" --wrap-up --timeout "$TIMEOUT" --name "review PR #$pr" \
 	"$prompt") >"$work/out" 2>"$work/err"
 code=$?
@@ -340,7 +348,7 @@ The review:
 $(tail -c "$reformat_max" "$work/out" | no_markers)"
 	set +e
 	(cd "$work/tree" && "${sandbox[@]}" \
-		jas run --profile "$PROFILE" --max-turns 1 --wrap-up --timeout "$REFORMAT_TIMEOUT" \
+		jas run --profile "$PROFILE" --read-only --max-turns 1 --wrap-up --timeout "$REFORMAT_TIMEOUT" \
 		--name "review PR #$pr (format)" "$reformat") >"$work/out2" 2>"$work/err2"
 	code=$?
 	set -e

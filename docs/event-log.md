@@ -521,6 +521,14 @@ reader tailing a live file can see them before they are fsynced.
 These are part of the contract. Replay and any other consumer that rebuilds a
 conversation must follow them.
 
+```mermaid
+flowchart LR
+  S["e000001: session_started (fsync)"] --> T["e000002: tool_started (fsync before exec)"]
+  T -.->|"Crash / SIGKILL"| R["e000003: session_resumed (fsync)"]
+  R --> I["e000004: tool_result status=interrupted (not re-run)"]
+  I --> E["e000005: session_ended"]
+```
+
 1. A `tool_started` with no matching `tool_result` is **never** run again. It
    is answered with `interrupted` and the text "interrupted: jas stopped while
    this call was running; it may have partly run. Inspect the current state
